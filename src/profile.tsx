@@ -3,7 +3,7 @@ import { ScrollView, View, Text, TouchableOpacity, Switch } from 'react-native';
 import { Nav } from './nav';
 import { colors } from './theme';
 import { Avatar, Badge, Row } from './ui';
-import { session } from './auth';
+import { logoutSession, session } from './auth';
 
 const shadow: any = { boxShadow: '0 6px 18px rgba(11,26,87,0.07)', elevation: 2 };
 
@@ -35,8 +35,8 @@ const Group = ({ title, items }: { title: string; items: Item[] }) => {
 
 export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'artisan' }) {
   const isC = role === 'customer';
-  const name = isC ? session.name : 'Adebayo Ogunleye';
-  const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  const name = session.name || (isC ? 'Customer' : 'Artisan');
+  const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'HG';
   const stats = isC ? [['3', 'Jobs posted'], ['2', 'Completed'], ['4', 'Saved']] : [['4.8 ★', 'Rating'], ['57', 'Jobs done'], ['96%', 'Response']];
 
   return (
@@ -65,11 +65,11 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
             <View style={{ position: 'absolute', right: 4, bottom: 4, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.green, borderWidth: 3, borderColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>📷</Text></View>
           </View>
           <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{name}</Text>
-          <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{isC ? session.contact : 'Carpenter · Bodija, Ibadan'}</Text>
+          <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{session.contact || (isC ? 'Ibadan' : 'Carpenter · Bodija, Ibadan')}</Text>
           <Row style={{ marginTop: 10 }}>
             <View style={{ backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{isC ? '🏠 Customer' : '🛠️ Artisan'}</Text></View>
             <View style={{ width: 8 }} />
-            <View style={{ backgroundColor: isC ? 'rgba(255,255,255,0.15)' : 'rgba(29,185,84,0.9)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{isC ? 'Phone verified' : '✓ ID verified'}</Text></View>
+            <View style={{ backgroundColor: session.verified ? 'rgba(29,185,84,0.9)' : 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{session.verified ? '✓ Verified' : 'Unverified'}</Text></View>
           </Row>
         </View>
 
@@ -136,7 +136,7 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
         { icon: '📄', bg: '#E5E7EB', label: 'Terms & policies' },
       ]} />
 
-      <TouchableOpacity onPress={() => nav.reset('welcome')} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
+      <TouchableOpacity onPress={async () => { await logoutSession(); nav.reset('welcome'); }} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
         <Text style={{ color: colors.danger, fontWeight: '800' }}>↪  Log out</Text>
       </TouchableOpacity>
       <Text style={{ textAlign: 'center', color: '#9CA3AF', fontSize: 11, marginTop: 14 }}>handygo · Find. Book. Get It Done · v0.1 prototype</Text>

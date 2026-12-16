@@ -70,7 +70,7 @@ export default function App() {
     case 'signup': screen = <Auth.Signup nav={nav} />; break;
     case 'login': screen = <Auth.Login nav={nav} />; break;
     case 'forgot': screen = <Auth.Forgot nav={nav} />; break;
-    case 'otp': screen = <Auth.Otp nav={nav} />; break;
+    case 'otp': screen = <Auth.Otp nav={nav} params={params} />; break;
     case 'location': screen = <Auth.LocationPermission nav={nav} />; break;
     case 'artisanOnboard': screen = <Auth.ArtisanOnboard nav={nav} />; break;
     case 'pending': screen = <Auth.Pending nav={nav} />; break;

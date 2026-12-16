@@ -4,6 +4,7 @@ import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { requests, naira } from './data';
 import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
+import { session } from './auth';
 import { ArtisanRequestCard } from './jobs';
 
 const shadow: any = {
@@ -74,10 +75,12 @@ const ArtisanHero = ({
 
 export function ArtisanHome({ nav }: { nav: Nav }) {
   const [on, setOn] = useState(true);
+  const first = (session.name || 'Adebayo').split(' ')[0];
+  const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ArtisanHero
-        title="Adebayo 👋"
+        title={`${first} 👋`}
         subtitle="Carpentry · Bodija & 3 nearby areas"
         bottomPad={16}
         right={
@@ -96,7 +99,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
               <Text style={{ fontSize: 18 }}>🔔</Text>
               <View style={{ position: 'absolute', top: 8, right: 9, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green, borderWidth: 1.5, borderColor: colors.navy }} />
             </View>
-            <Avatar initials="AO" size={40} />
+            <Avatar initials={initials} size={40} />
           </Row>
         }
       >
