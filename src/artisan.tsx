@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, View, Text, Switch, TouchableOpacity, TextInput } from 'react-native';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { requests, naira } from './data';
+import { profilesApi } from './api/profiles';
 import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
-import { session } from './auth';
+import { hydrateProfile, session } from './auth';
 import { ArtisanRequestCard } from './jobs';
 
 const shadow: any = {
@@ -74,14 +75,45 @@ const ArtisanHero = ({
 );
 
 export function ArtisanHome({ nav }: { nav: Nav }) {
-  const [on, setOn] = useState(true);
+  const [on, setOn] = useState(session.artisanAvailable);
+  const [savingAvail, setSavingAvail] = useState(false);
+  const [statusLabel, setStatusLabel] = useState(session.artisanStatus || 'PENDING_REVIEW');
+  const [areasText, setAreasText] = useState(
+    session.artisanAreas.length > 0 ? session.artisanAreas.join(', ') : 'Bodija & nearby areas',
+  );
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+  useEffect(() => {
+    hydrateProfile().then(prof => {
+      if (prof?.artisan) {
+        setOn(prof.artisan.available);
+        setStatusLabel(prof.artisan.status);
+        if (prof.artisan.areas.length > 0) {
+          setAreasText(prof.artisan.areas.map(a => a.name).join(', '));
+        }
+      }
+    });
+  }, []);
+
+  const toggleAvailability = async (nextVal: boolean) => {
+    setOn(nextVal);
+    setSavingAvail(true);
+    try {
+      const updated = await profilesApi.updateAvailability({ available: nextVal });
+      session.artisanAvailable = updated.available;
+    } catch {
+      setOn(!nextVal);
+    } finally {
+      setSavingAvail(false);
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ArtisanHero
         title={`${first} 👋`}
-        subtitle="Carpentry · Bodija & 3 nearby areas"
+        subtitle={areasText}
         bottomPad={16}
         right={
           <Row>
@@ -99,13 +131,25 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
               <Text style={{ fontSize: 18 }}>🔔</Text>
               <View style={{ position: 'absolute', top: 8, right: 9, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green, borderWidth: 1.5, borderColor: colors.navy }} />
             </View>
-            <Avatar initials={initials} size={40} />
+            <Avatar initials={initials} photoUrl={session.photoUrl} size={40} />
           </Row>
         }
       >
         <Row style={{ marginTop: 12 }}>
-          <View style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.55)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginRight: 8 }}>
-            <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '800' }}>✓ ID verified</Text>
+          <View
+            style={{
+              backgroundColor: statusLabel === 'ACTIVE' ? 'rgba(29,185,84,0.22)' : 'rgba(245,158,11,0.25)',
+              borderWidth: 1,
+              borderColor: statusLabel === 'ACTIVE' ? 'rgba(29,185,84,0.55)' : 'rgba(245,158,11,0.7)',
+              borderRadius: 20,
+              paddingHorizontal: 11,
+              paddingVertical: 5,
+              marginRight: 8,
+            }}
+          >
+            <Text style={{ color: statusLabel === 'ACTIVE' ? '#86EFAC' : '#FDE68A', fontSize: 11.5, fontWeight: '800' }}>
+              {statusLabel === 'ACTIVE' ? '✓ Profile active' : `⏳ ${statusLabel.replace(/_/g, ' ')}`}
+            </Text>
           </View>
           <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5 }}>
             <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>★ 4.8 (42 reviews)</Text>
@@ -126,11 +170,11 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
                   {on ? "You're open for jobs" : "Availability paused"}
                 </Text>
                 <Text style={{ color: colors.muted, fontSize: 12, marginTop: 1 }}>
-                  {on ? 'Receiving matching Ibadan requests' : 'Paused — hidden from new searches'}
+                  {savingAvail ? 'Saving availability…' : on ? 'Receiving matching Ibadan requests' : 'Paused — hidden from new searches'}
                 </Text>
               </View>
             </Row>
-            <Switch value={on} onValueChange={setOn} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
+            <Switch value={on} disabled={savingAvail} onValueChange={toggleAvailability} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
           </Row>
         </View>
 

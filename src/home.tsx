@@ -32,14 +32,14 @@ export function CustomerHome({ nav }: { nav: Nav }) {
         <Row style={{ justifyContent: 'space-between' }}>
           <View>
             <Text style={{ color: '#CBD5E1', fontSize: 12, fontWeight: '600' }}>Hi {first} 👋</Text>
-            <Text style={{ color: '#fff', fontSize: 15.5, fontWeight: '800', marginTop: 2 }}>📍 Bodija, Ibadan  ▾</Text>
+            <Text style={{ color: '#fff', fontSize: 15.5, fontWeight: '800', marginTop: 2 }}>📍 {session.preferredAreaName || 'Bodija'}, Ibadan  ▾</Text>
           </View>
           <Row>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
               <Text style={{ fontSize: 18 }}>🔔</Text>
               <View style={{ position: 'absolute', top: 8, right: 9, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green, borderWidth: 1.5, borderColor: colors.navy }} />
             </View>
-            <Avatar initials={first.slice(0, 2).toUpperCase()} size={40} />
+            <Avatar initials={first.slice(0, 2).toUpperCase()} photoUrl={session.photoUrl} size={40} />
           </Row>
         </Row>
 

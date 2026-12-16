@@ -10,7 +10,13 @@ import {
 } from 'react-native';
 import { ApiError, ApiUser, OtpPurpose, authApi } from './api/client';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
-import { categories } from './data';
+import {
+  ApiCategory,
+  ApiProfile,
+  ApiServiceArea,
+  profilesApi,
+  taxonomyApi,
+} from './api/profiles';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { Badge, Btn, Chip, H1, H2, Header, Logo, Muted, Row } from './ui';
@@ -25,6 +31,13 @@ export const session: {
   phoneVerified: boolean;
   emailVerified: boolean;
   verified: boolean;
+  preferredAreaId: string | null;
+  preferredAreaName: string | null;
+  artisanStatus: string | null;
+  artisanAvailable: boolean;
+  artisanBio: string | null;
+  artisanCategories: string[];
+  artisanAreas: string[];
 } = {
   id: '',
   role: 'customer',
@@ -35,6 +48,13 @@ export const session: {
   phoneVerified: false,
   emailVerified: false,
   verified: false,
+  preferredAreaId: null,
+  preferredAreaName: null,
+  artisanStatus: null,
+  artisanAvailable: true,
+  artisanBio: null,
+  artisanCategories: [],
+  artisanAreas: [],
 };
 
 export function syncSession(user: ApiUser) {
@@ -43,10 +63,49 @@ export function syncSession(user: ApiUser) {
   session.name = user.fullName;
   session.contact = user.phone || user.email || '';
   session.email = user.email;
-  session.photoUrl = user.photoUrl ?? null;
+  if (user.photoUrl !== undefined) session.photoUrl = user.photoUrl ?? null;
   session.phoneVerified = Boolean(user.phoneVerifiedAt);
   session.emailVerified = Boolean(user.emailVerifiedAt);
   session.verified = Boolean(user.phoneVerifiedAt || user.emailVerifiedAt);
+  if (user.artisan) {
+    session.artisanStatus = user.artisan.status;
+    session.artisanAvailable = user.artisan.available;
+  }
+}
+
+export function syncProfile(profile: ApiProfile) {
+  session.id = profile.id;
+  session.role = profile.role === 'ARTISAN' ? 'artisan' : 'customer';
+  session.name = profile.fullName;
+  session.contact = profile.phone || profile.email || '';
+  session.email = profile.email;
+  session.photoUrl = profile.photoUrl ?? null;
+  session.phoneVerified = Boolean(profile.phoneVerifiedAt);
+  session.emailVerified = Boolean(profile.emailVerifiedAt);
+  session.verified = Boolean(profile.phoneVerifiedAt || profile.emailVerifiedAt);
+  session.preferredAreaId = profile.preferredArea?.id ?? null;
+  session.preferredAreaName = profile.preferredArea?.name ?? null;
+  if (profile.artisan) {
+    session.artisanStatus = profile.artisan.status;
+    session.artisanAvailable = profile.artisan.available;
+    session.artisanBio = profile.artisan.bio;
+    session.artisanCategories = profile.artisan.categories.map(c => c.name);
+    session.artisanAreas = profile.artisan.areas.map(a => a.name);
+  } else {
+    session.artisanStatus = null;
+    session.artisanCategories = [];
+    session.artisanAreas = [];
+  }
+}
+
+export async function hydrateProfile(): Promise<ApiProfile | null> {
+  try {
+    const profile = await profilesApi.getMe();
+    syncProfile(profile);
+    return profile;
+  } catch {
+    return null;
+  }
 }
 
 export async function logoutSession() {
@@ -56,6 +115,11 @@ export async function logoutSession() {
   session.phoneVerified = false;
   session.emailVerified = false;
   session.verified = false;
+  session.preferredAreaId = null;
+  session.preferredAreaName = null;
+  session.artisanStatus = null;
+  session.artisanCategories = [];
+  session.artisanAreas = [];
 }
 
 const pad = { padding: 20 };
@@ -175,10 +239,12 @@ export function Splash({ nav }: { nav: Nav }) {
   useEffect(() => {
     let alive = true;
     const minDelay = new Promise(resolve => setTimeout(resolve, 900));
-    Promise.all([authApi.restoreSession(), minDelay]).then(([user]) => {
+    Promise.all([authApi.restoreSession(), minDelay]).then(async ([user]) => {
       if (!alive) return;
       if (user) {
         syncSession(user);
+        await hydrateProfile();
+        if (!alive) return;
         nav.reset(user.role === 'ARTISAN' ? 'artisanTabs' : 'customerTabs');
       } else {
         nav.reset('onboarding');
@@ -394,6 +460,7 @@ export function Login({ nav }: { nav: Nav }) {
     try {
       const payload = await authApi.login({ identifier: id.trim(), password: pw });
       syncSession(payload.user);
+      await hydrateProfile();
       nav.reset(payload.user.role === 'ARTISAN' ? 'artisanTabs' : 'customerTabs');
     } catch (e) {
       setError(errMsg(e));
@@ -697,30 +764,85 @@ export function Otp({
 }
 
 export function LocationPermission({ nav }: { nav: Nav }) {
+  const [areas, setAreas] = useState<ApiServiceArea[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(session.preferredAreaId);
   const [manual, setManual] = useState(false);
-  const [addr, setAddr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    taxonomyApi
+      .getServiceAreas('Ibadan')
+      .then(list => {
+        setAreas(list);
+        if (!selectedId && list.length > 0) {
+          const bodija = list.find(a => a.name.toLowerCase() === 'bodija');
+          setSelectedId((bodija ?? list[0]).id);
+        }
+      })
+      .catch(e => setError(errMsg(e)));
+  }, []);
+
+  const saveAndContinue = async (areaId?: string | null) => {
+    setError(null);
+    setSaving(true);
+    try {
+      const targetId = areaId ?? selectedId;
+      if (targetId) {
+        const updated = await profilesApi.updateMe({ preferredAreaId: targetId });
+        syncProfile(updated);
+      }
+      nav.reset('customerTabs');
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ ...pad, alignItems: 'center', paddingTop: 40 }}>
-        <View style={{ width: 150, height: 150, borderRadius: 75, backgroundColor: '#DCFCE7', alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 70 }}>📍</Text>
+      <ScrollView contentContainerStyle={{ ...pad, alignItems: 'center', paddingTop: 32 }}>
+        <View style={{ width: 140, height: 140, borderRadius: 70, backgroundColor: '#DCFCE7', alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 64 }}>📍</Text>
         </View>
-        <H1 style={{ marginTop: 22, textAlign: 'center' }}>Where do you need help?</H1>
+        <H1 style={{ marginTop: 20, textAlign: 'center' }}>Where do you need help?</H1>
         <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 14, lineHeight: 21 }}>
-          We use your location to show artisans who serve your area. Your exact address is only shared with the artisan you choose.
+          Choose your Ibadan area so we show artisans serving your neighbourhood. Your exact address is only shared with the artisan you hire.
         </Muted>
-        <View style={{ alignSelf: 'stretch', marginTop: 24 }}>
-          <Btn title="Use current location" onPress={() => nav.reset('customerTabs')} />
-          <Btn title="Enter location manually" kind="outline" style={{ marginTop: 10 }} onPress={() => setManual(!manual)} />
+        <View style={{ alignSelf: 'stretch', marginTop: 20 }}>
+          <ErrorBox message={error} />
+          <Btn
+            title={saving ? 'Saving location…' : 'Use Bodija (current location)'}
+            onPress={() => {
+              const bodija = areas.find(a => a.name.toLowerCase() === 'bodija') ?? areas[0];
+              saveAndContinue(bodija?.id);
+            }}
+          />
+          <Btn
+            title={manual ? 'Hide Ibadan areas' : 'Choose neighbourhood manually'}
+            kind="outline"
+            style={{ marginTop: 10 }}
+            onPress={() => setManual(!manual)}
+          />
           {manual && (
             <View style={{ marginTop: 14 }}>
-              <Input label="Neighbourhood or address" placeholder="e.g. Bodija, Ibadan" value={addr} onChangeText={setAddr} />
-              <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-                {['Bodija', 'Ring Road', 'Agodi', 'Challenge', 'Iyaganku'].map(a => (
-                  <Chip key={a} label={a} onPress={() => setAddr(a)} />
+              <Muted style={{ marginBottom: 8, fontWeight: '700' }}>Select your Ibadan neighbourhood:</Muted>
+              <Row style={{ flexWrap: 'wrap', marginBottom: 14 }}>
+                {areas.map(a => (
+                  <View key={a.id} style={{ marginBottom: 8 }}>
+                    <Chip
+                      label={a.name}
+                      active={selectedId === a.id}
+                      onPress={() => setSelectedId(a.id)}
+                    />
+                  </View>
                 ))}
               </Row>
-              <Btn title="Confirm location" onPress={() => nav.reset('customerTabs')} />
+              <Btn
+                title={saving ? 'Saving…' : 'Confirm neighbourhood'}
+                onPress={() => saveAndContinue(selectedId)}
+              />
             </View>
           )}
         </View>
@@ -731,15 +853,35 @@ export function LocationPermission({ nav }: { nav: Nav }) {
 
 export function ArtisanOnboard({ nav }: { nav: Nav }) {
   const [step, setStep] = useState(0);
-  const [cats, setCats] = useState<string[]>(['carpentry']);
-  const [areas, setAreas] = useState<string[]>(['Bodija']);
+  const [allCats, setAllCats] = useState<ApiCategory[]>([]);
+  const [allAreas, setAllAreas] = useState<ApiServiceArea[]>([]);
+  const [loadingTax, setLoadingTax] = useState(true);
+  const [catIds, setCatIds] = useState<string[]>([]);
+  const [areaIds, setAreaIds] = useState<string[]>([]);
   const [days, setDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  const [hours, setHours] = useState('8:00 AM – 6:00 PM');
+  const [bio, setBio] = useState('');
   const [skills, setSkills] = useState('');
   const [yrs, setYrs] = useState('');
   const [portfolioUrls, setPortfolioUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [agree, setAgree] = useState(false);
+
+  useEffect(() => {
+    Promise.all([taxonomyApi.getCategories(), taxonomyApi.getServiceAreas('Ibadan')])
+      .then(([cats, areas]) => {
+        setAllCats(cats);
+        setAllAreas(areas);
+        if (cats.length > 0) setCatIds([cats[0].id]);
+        const bodija = areas.find(a => a.name.toLowerCase() === 'bodija') ?? areas[0];
+        if (bodija) setAreaIds([bodija.id]);
+      })
+      .catch(e => setUploadErr(errMsg(e)))
+      .finally(() => setLoadingTax(false));
+  }, []);
+
   const addPortfolioPhoto = async () => {
     setUploadErr(null);
     setUploading(true);
@@ -752,9 +894,56 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
       setUploading(false);
     }
   };
+
   const toggle = (l: string[], set: (v: string[]) => void, v: string) =>
     set(l.includes(v) ? l.filter(x => x !== v) : [...l, v]);
+
+  const submitForReview = async () => {
+    if (!agree || submitting) return;
+    setUploadErr(null);
+    setSubmitting(true);
+    try {
+      const skillList = skills
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      const parsedYears = parseInt(yrs.replace(/\D/g, ''), 10);
+      const safeBio =
+        bio.trim().length >= 10
+          ? bio.trim()
+          : `Skilled ${allCats.find(c => c.id === catIds[0])?.name || 'service'} specialist serving Ibadan.`;
+
+      const updated = await profilesApi.upsertArtisanProfile({
+        displayName: session.name || 'Artisan',
+        bio: safeBio,
+        yearsExperience: Number.isNaN(parsedYears) ? undefined : parsedYears,
+        skills: skillList,
+        portfolioUrls,
+        workingDays: days,
+        workingHours: hours,
+        categoryIds: catIds,
+        areaIds,
+        submitForReview: true,
+      });
+      syncProfile(updated);
+      nav.reset('pending');
+    } catch (e) {
+      setUploadErr(errMsg(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const titles = ['Your services', 'Experience', 'Work samples', 'Coverage & hours', 'Review & submit'];
+  const selectedCatNames = catIds
+    .map(id => allCats.find(c => c.id === id)?.name)
+    .filter(Boolean)
+    .join(', ');
+  const selectedAreaNames = areaIds
+    .map(id => allAreas.find(a => a.id === id)?.name)
+    .filter(Boolean)
+    .join(', ');
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Header title={`Set up profile (${step + 1}/5)`} onBack={step > 0 ? () => setStep(step - 1) : undefined} />
@@ -765,26 +954,37 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
       </Row>
       <ScrollView contentContainerStyle={pad}>
         <H2 style={{ marginBottom: 12 }}>{titles[step]}</H2>
-        {step === 0 && (
+        <ErrorBox message={uploadErr} />
+        {loadingTax && <ActivityIndicator color={colors.green} style={{ marginVertical: 20 }} />}
+
+        {!loadingTax && step === 0 && (
           <>
             <Muted style={{ marginBottom: 10 }}>Choose your primary and any secondary services.</Muted>
             <Row style={{ flexWrap: 'wrap' }}>
-              {categories.map(c => (
-                <Chip key={c.id} label={`${c.icon} ${c.name}`} active={cats.includes(c.id)} onPress={() => toggle(cats, setCats, c.id)} />
+              {allCats.map(c => (
+                <View key={c.id} style={{ marginBottom: 8 }}>
+                  <Chip
+                    label={`${c.icon || '🛠️'} ${c.name.split('&')[0].trim()}`}
+                    active={catIds.includes(c.id)}
+                    onPress={() => toggle(catIds, setCatIds, c.id)}
+                  />
+                </View>
               ))}
             </Row>
           </>
         )}
+
         {step === 1 && (
           <>
             <Input label="Years of experience" placeholder="e.g. 8" keyboardType="number-pad" value={yrs} onChangeText={setYrs} />
-            <Input label="Skills & services you offer" placeholder="e.g. Cabinets, doors, roofing" value={skills} onChangeText={setSkills} />
+            <Input label="About your service (min 10 chars)" placeholder="e.g. Furniture repair, kitchen cabinets and doors across Ibadan" value={bio} onChangeText={setBio} />
+            <Input label="Skills (comma-separated)" placeholder="e.g. Cabinets, Doors, Roofing" value={skills} onChangeText={setSkills} />
           </>
         )}
+
         {step === 2 && (
           <>
             <Muted style={{ marginBottom: 10 }}>Add photos of previous work. Customers rely on these to choose you.</Muted>
-            <ErrorBox message={uploadErr} />
             <Row style={{ flexWrap: 'wrap' }}>
               {portfolioUrls.map((url, i) => (
                 <TouchableOpacity
@@ -834,29 +1034,36 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
             <Btn title="Upload trade certificate (optional)" kind="outline" small />
           </>
         )}
+
         {step === 3 && (
           <>
-            <Muted style={{ marginBottom: 8 }}>Areas you serve</Muted>
+            <Muted style={{ marginBottom: 8 }}>Ibadan areas you serve</Muted>
             <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-              {['Bodija', 'Ring Road', 'Agodi', 'Challenge', 'Iyaganku', 'Mokola', 'Dugbe'].map(a => (
-                <Chip key={a} label={a} active={areas.includes(a)} onPress={() => toggle(areas, setAreas, a)} />
+              {allAreas.map(a => (
+                <View key={a.id} style={{ marginBottom: 8 }}>
+                  <Chip label={a.name} active={areaIds.includes(a.id)} onPress={() => toggle(areaIds, setAreaIds, a.id)} />
+                </View>
               ))}
             </Row>
             <Muted style={{ marginBottom: 8 }}>Working days</Muted>
             <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => (
-                <Chip key={d} label={d} active={days.includes(d)} onPress={() => toggle(days, setDays, d)} />
+                <View key={d} style={{ marginBottom: 8 }}>
+                  <Chip label={d} active={days.includes(d)} onPress={() => toggle(days, setDays, d)} />
+                </View>
               ))}
             </Row>
-            <Muted>Hours: 8:00 AM – 6:00 PM</Muted>
+            <Input label="Working hours" placeholder="8:00 AM – 6:00 PM" value={hours} onChangeText={setHours} />
           </>
         )}
+
         {step === 4 && (
           <>
             <View style={{ backgroundColor: '#fff', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 12 }}>
               <Text style={{ color: colors.navy, fontWeight: '800' }}>{session.name}</Text>
-              <Muted>{cats.map(c => categories.find(x => x.id === c)?.name).join(', ')}</Muted>
-              <Muted>Serves: {areas.join(', ') || '—'}</Muted>
+              <Muted>{selectedCatNames || 'No category selected'}</Muted>
+              <Muted>Serves: {selectedAreaNames || '—'}</Muted>
+              {portfolioUrls.length > 0 && <Muted>{portfolioUrls.length} portfolio photo(s) attached</Muted>}
             </View>
             <View style={{ backgroundColor: '#F0FDF4', borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, padding: 12, marginBottom: 12 }}>
               <Text style={{ color: colors.greenDark, fontWeight: '800' }}>Commission: 10%</Text>
@@ -884,12 +1091,13 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
             </TouchableOpacity>
           </>
         )}
+
         <Btn
-          title={step === 4 ? 'Submit for review' : 'Continue'}
-          style={{ marginTop: 18, opacity: step === 4 && !agree ? 0.45 : 1 }}
+          title={step === 4 ? (submitting ? 'Submitting…' : 'Submit for review') : 'Continue'}
+          style={{ marginTop: 18, opacity: step === 4 && (!agree || submitting) ? 0.45 : 1 }}
           onPress={() => {
             if (step < 4) setStep(step + 1);
-            else if (agree) nav.reset('pending');
+            else submitForReview();
           }}
         />
       </ScrollView>
@@ -898,6 +1106,21 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
 }
 
 export function Pending({ nav }: { nav: Nav }) {
+  const [status, setStatus] = useState(session.artisanStatus || 'PENDING_REVIEW');
+  const [checking, setChecking] = useState(false);
+
+  const refreshStatus = async () => {
+    setChecking(true);
+    const prof = await hydrateProfile();
+    if (prof?.artisan?.status) {
+      setStatus(prof.artisan.status);
+      if (prof.artisan.status === 'ACTIVE') {
+        nav.reset('artisanTabs');
+      }
+    }
+    setChecking(false);
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24, justifyContent: 'center' }}>
       <View style={{ alignItems: 'center' }}>
@@ -909,11 +1132,12 @@ export function Pending({ nav }: { nav: Nav }) {
           Our team is reviewing your profile. You'll get a notification as soon as your account is activated and you can start receiving requests.
         </Muted>
         <View style={{ marginTop: 14 }}>
-          <Badge text="STATUS: PENDING REVIEW" color={colors.warn} />
+          <Badge text={`STATUS: ${status.replace(/_/g, ' ')}`} color={status === 'ACTIVE' ? colors.green : colors.warn} />
         </View>
       </View>
-      <Btn title="Preview my dashboard" style={{ marginTop: 28 }} onPress={() => nav.reset('artisanTabs')} />
-      <Muted style={{ textAlign: 'center', marginTop: 10 }}>Demo shortcut. Real accounts wait for admin approval.</Muted>
+      <Btn title={checking ? 'Checking…' : 'Refresh approval status'} kind="outline" style={{ marginTop: 24 }} onPress={refreshStatus} />
+      <Btn title="Open my dashboard" style={{ marginTop: 10 }} onPress={() => nav.reset('artisanTabs')} />
+      <Muted style={{ textAlign: 'center', marginTop: 10 }}>You can explore your dashboard while admin review is pending.</Muted>
     </View>
   );
 }

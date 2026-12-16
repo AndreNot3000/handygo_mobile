@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, Switch } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, View, Text, TouchableOpacity, Switch, TextInput } from 'react-native';
 import { Nav } from './nav';
 import { colors } from './theme';
-import { apiRequest } from './api/client';
 import { pickAndUploadImage } from './api/media';
-import { Avatar, Badge, Row } from './ui';
-import { logoutSession, session } from './auth';
+import { ApiServiceArea, profilesApi, taxonomyApi } from './api/profiles';
+import { Avatar, Badge, Btn, Chip, Row } from './ui';
+import { hydrateProfile, logoutSession, session, syncProfile } from './auth';
 
 const shadow: any = { boxShadow: '0 6px 18px rgba(11,26,87,0.07)', elevation: 2 };
 
@@ -24,7 +24,7 @@ const Group = ({ title, items }: { title: string; items: Item[] }) => {
               <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14.5 }}>{it.label}</Text>
               {it.sub && <Text style={{ color: colors.muted, fontSize: 12, marginTop: 1 }}>{it.sub}</Text>}
             </View>
-            {it.tag && <View style={{ marginRight: 8 }}><Badge text={it.tag} color={it.tag === 'Verified' ? colors.blue : colors.warn} /></View>}
+            {it.tag && <View style={{ marginRight: 8 }}><Badge text={it.tag} color={it.tag === 'ACTIVE' || it.tag === 'Verified' ? colors.green : colors.warn} /></View>}
             {it.toggle
               ? <Switch value={!!on[it.label]} onValueChange={v => setOn({ ...on, [it.label]: v })} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
               : <Text style={{ color: '#9CA3AF', fontSize: 20 }}>›</Text>}
@@ -37,31 +37,78 @@ const Group = ({ title, items }: { title: string; items: Item[] }) => {
 
 export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'artisan' }) {
   const isC = role === 'customer';
-  const name = session.name || (isC ? 'Customer' : 'Artisan');
-  const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'HG';
+  const [name, setName] = useState(session.name || (isC ? 'Customer' : 'Artisan'));
   const [photoUrl, setPhotoUrl] = useState<string | null>(session.photoUrl);
+  const [areaName, setAreaName] = useState<string | null>(session.preferredAreaName);
+  const [areaId, setAreaId] = useState<string | null>(session.preferredAreaId);
+  const [artisanStatus, setArtisanStatus] = useState<string | null>(session.artisanStatus);
+  const [artisanAreas, setArtisanAreas] = useState<string[]>(session.artisanAreas);
+  const [areasList, setAreasList] = useState<ApiServiceArea[]>([]);
+
+  const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState(name);
+  const [draftAreaId, setDraftAreaId] = useState<string | null>(areaId);
+  const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    hydrateProfile().then(prof => {
+      if (!prof) return;
+      setName(prof.fullName);
+      setDraftName(prof.fullName);
+      setPhotoUrl(prof.photoUrl);
+      setAreaName(prof.preferredArea?.name ?? null);
+      setAreaId(prof.preferredArea?.id ?? null);
+      setDraftAreaId(prof.preferredArea?.id ?? null);
+      setArtisanStatus(prof.artisan?.status ?? null);
+      setArtisanAreas(prof.artisan?.areas.map(a => a.name) ?? []);
+    });
+    taxonomyApi.getServiceAreas('Ibadan').then(setAreasList).catch(() => {});
+  }, []);
+
+  const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'HG';
   const stats = isC ? [['3', 'Jobs posted'], ['2', 'Completed'], ['4', 'Saved']] : [['4.8 ★', 'Rating'], ['57', 'Jobs done'], ['96%', 'Response']];
 
   const handleAvatarUpload = async () => {
-    setUploadMsg(null);
+    setStatusMsg(null);
     setUploading(true);
     try {
       const uploaded = await pickAndUploadImage('avatars');
       if (!uploaded) return;
-      await apiRequest('/profiles/me', {
-        method: 'PATCH',
-        auth: true,
-        body: JSON.stringify({ photoUrl: uploaded.url }),
-      });
-      session.photoUrl = uploaded.url;
-      setPhotoUrl(uploaded.url);
-      setUploadMsg('✓ Profile photo updated');
+      const updated = await profilesApi.updateMe({ photoUrl: uploaded.url });
+      syncProfile(updated);
+      setPhotoUrl(updated.photoUrl);
+      setStatusMsg('✓ Profile photo updated');
     } catch (e: any) {
-      setUploadMsg(e?.message || 'Could not upload photo');
+      setStatusMsg(e?.message || 'Could not upload photo');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleSaveEdit = async () => {
+    if (draftName.trim().length < 2) {
+      setStatusMsg('Name must be at least 2 characters');
+      return;
+    }
+    setStatusMsg(null);
+    setSaving(true);
+    try {
+      const updated = await profilesApi.updateMe({
+        fullName: draftName.trim(),
+        ...(isC && draftAreaId ? { preferredAreaId: draftAreaId } : {}),
+      });
+      syncProfile(updated);
+      setName(updated.fullName);
+      setAreaName(updated.preferredArea?.name ?? null);
+      setAreaId(updated.preferredArea?.id ?? null);
+      setEditing(false);
+      setStatusMsg('✓ Profile saved');
+    } catch (e: any) {
+      setStatusMsg(e?.message || 'Could not save profile');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -75,9 +122,16 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
             <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800' }}>Profile</Text>
             <Text style={{ color: '#CBD5E1', fontSize: 12, marginTop: 2 }}>{isC ? 'Customer account' : 'Artisan account'}</Text>
           </View>
-          <View style={{ backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
-            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>✎ Edit</Text>
-          </View>
+          <TouchableOpacity
+            onPress={() => {
+              setDraftName(name);
+              setDraftAreaId(areaId);
+              setEditing(!editing);
+            }}
+            style={{ backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{editing ? 'Cancel' : '✎ Edit'}</Text>
+          </TouchableOpacity>
         </Row>
       </View>
 
@@ -90,83 +144,102 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
             <View style={{ padding: 3, borderRadius: 48, backgroundColor: '#fff' }}><Avatar initials={initials} photoUrl={photoUrl} size={78} /></View>
             <View style={{ position: 'absolute', right: 4, bottom: 4, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.green, borderWidth: 3, borderColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>{uploading ? '…' : '📷'}</Text></View>
           </TouchableOpacity>
-          {uploadMsg && <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>{uploadMsg}</Text>}
+          {statusMsg && <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>{statusMsg}</Text>}
           <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{name}</Text>
-          <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{session.contact || (isC ? 'Ibadan' : 'Carpenter · Bodija, Ibadan')}</Text>
-          <Row style={{ marginTop: 10 }}>
-            <View style={{ backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{isC ? '🏠 Customer' : '🛠️ Artisan'}</Text></View>
-            <View style={{ width: 8 }} />
-            <View style={{ backgroundColor: session.verified ? 'rgba(29,185,84,0.9)' : 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{session.verified ? '✓ Verified' : 'Unverified'}</Text></View>
+          <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{session.contact || 'Ibadan'}</Text>
+          <Row style={{ marginTop: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5, marginRight: 6 }}>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{isC ? '🏠 Customer' : '🛠️ Artisan'}</Text>
+            </View>
+            <View style={{ backgroundColor: session.verified ? 'rgba(29,185,84,0.9)' : 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 }}>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{session.verified ? '✓ Verified' : 'Unverified'}</Text>
+            </View>
+            {!isC && artisanStatus && (
+              <View style={{ backgroundColor: artisanStatus === 'ACTIVE' ? 'rgba(37,99,235,0.85)' : 'rgba(245,158,11,0.9)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5, marginLeft: 6 }}>
+                <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '800' }}>{artisanStatus.replace(/_/g, ' ')}</Text>
+              </View>
+            )}
           </Row>
         </View>
+
+        {/* Inline Edit Card */}
+        {editing && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 10 }}>Edit profile</Text>
+            <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Full name</Text>
+            <TextInput
+              value={draftName}
+              onChangeText={setDraftName}
+              style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, marginBottom: 12 }}
+            />
+            {isC && areasList.length > 0 && (
+              <>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 6 }}>Preferred Ibadan area</Text>
+                <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                  {areasList.map(a => (
+                    <View key={a.id} style={{ marginBottom: 6 }}>
+                      <Chip label={a.name} active={draftAreaId === a.id} onPress={() => setDraftAreaId(a.id)} />
+                    </View>
+                  ))}
+                </Row>
+              </>
+            )}
+            <Btn title={saving ? 'Saving…' : 'Save changes'} small onPress={handleSaveEdit} />
+          </View>
+        )}
 
         {/* Stats */}
         <Row style={{ marginTop: 14, marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
-        {stats.map(([v, l], i) => (
-          <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
-            <Text style={{ color: colors.navy, fontSize: 19, fontWeight: '800' }}>{v}</Text>
-            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>{l}</Text>
-          </View>
-        ))}
-      </Row>
+          {stats.map(([v, l], i) => (
+            <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
+              <Text style={{ color: colors.navy, fontSize: 19, fontWeight: '800' }}>{v}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>{l}</Text>
+            </View>
+          ))}
+        </Row>
 
-      {/* Contextual card */}
-      {isC ? (
-        <View style={{ marginHorizontal: 20, marginTop: 16, backgroundColor: '#EEF2FF', borderRadius: 18, padding: 16 }}>
-          <Text style={{ color: colors.navy, fontWeight: '800' }}>🎁 Invite friends, earn rewards</Text>
-          <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 3 }}>Share your code and both of you get a discount on your next job.</Text>
-          <Row style={{ marginTop: 10, justifyContent: 'space-between' }}>
-            <View style={{ backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.blue }}><Text style={{ color: colors.navy, fontWeight: '800', letterSpacing: 1.5 }}>TOLA-2026</Text></View>
-            <Text style={{ color: colors.green, fontWeight: '800' }}>Share →</Text>
-          </Row>
-        </View>
-      ) : (
-        <View style={{ marginHorizontal: 20, marginTop: 16, backgroundColor: '#fff', borderRadius: 18, padding: 16, ...shadow }}>
-          <Row style={{ justifyContent: 'space-between' }}><Text style={{ color: colors.navy, fontWeight: '800' }}>Profile strength</Text><Text style={{ color: colors.green, fontWeight: '800' }}>85%</Text></Row>
-          <View style={{ height: 8, borderRadius: 4, backgroundColor: '#E5E7EB', marginTop: 10 }}><View style={{ width: '85%', height: 8, borderRadius: 4, backgroundColor: colors.green }} /></View>
-          <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 8 }}>Add 2 more portfolio photos to reach 100% and rank higher in search.</Text>
-        </View>
-      )}
+        {isC ? (
+          <>
+            <Group title="Account" items={[
+              { icon: '👤', bg: '#DBEAFE', label: 'Personal details', sub: name },
+              { icon: '📍', bg: '#DCFCE7', label: 'Preferred neighbourhood', sub: `${areaName || 'Bodija'}, Ibadan` },
+              { icon: '🪪', bg: '#EDE9FE', label: 'Identity verification', tag: 'Phase 7' },
+              { icon: '⭐', bg: '#FEF3C7', label: 'Saved artisans', sub: '4 artisans' },
+            ]} />
+            <Group title="Payments" items={[
+              { icon: '💳', bg: '#FCE7F3', label: 'Payment methods', sub: 'Coming soon' },
+              { icon: '🧾', bg: '#E0F2FE', label: 'Receipts & history' },
+            ]} />
+          </>
+        ) : (
+          <>
+            <Group title="Business" items={[
+              { icon: '🛠️', bg: '#DBEAFE', label: 'Professional profile', sub: session.artisanCategories.join(', ') || 'Complete onboarding' },
+              { icon: '🗺️', bg: '#DCFCE7', label: 'Service areas', sub: artisanAreas.join(', ') || 'Ibadan' },
+              { icon: '🪪', bg: '#EDE9FE', label: 'Approval status', tag: (artisanStatus || 'DRAFT').replace(/_/g, ' ') },
+            ]} />
+            <Group title="Earnings" items={[
+              { icon: '🏦', bg: '#FEF3C7', label: 'Payout details', sub: 'Coming soon' },
+              { icon: '💬', bg: '#E0F2FE', label: 'Ratings & reviews', sub: '42 reviews' },
+            ]} />
+          </>
+        )}
 
-      {isC ? (<>
-        <Group title="Account" items={[
-          { icon: '👤', bg: '#DBEAFE', label: 'Personal details', sub: 'Name, phone, email' },
-          { icon: '📍', bg: '#DCFCE7', label: 'Saved addresses', sub: 'Bodija, Ibadan' },
-          { icon: '🪪', bg: '#EDE9FE', label: 'Identity verification', tag: 'Optional' },
-          { icon: '⭐', bg: '#FEF3C7', label: 'Saved artisans', sub: '4 artisans' },
+        <Group title="Preferences" items={[
+          { icon: '🔔', bg: '#FEE2E2', label: 'Push notifications', toggle: true },
+          { icon: '🌍', bg: '#E0F2FE', label: 'Language', sub: 'English (Nigeria)' },
+          { icon: '🔒', bg: '#E5E7EB', label: 'Privacy & consent' },
         ]} />
-        <Group title="Payments" items={[
-          { icon: '💳', bg: '#FCE7F3', label: 'Payment methods', sub: 'Coming soon' },
-          { icon: '🧾', bg: '#E0F2FE', label: 'Receipts & history' },
+        <Group title="Support" items={[
+          { icon: '🛟', bg: '#DCFCE7', label: 'Help centre' },
+          { icon: '⚖️', bg: '#FEF3C7', label: 'Disputes & reports' },
+          { icon: '📄', bg: '#E5E7EB', label: 'Terms & policies' },
         ]} />
-      </>) : (<>
-        <Group title="Business" items={[
-          { icon: '🛠️', bg: '#DBEAFE', label: 'Professional profile', sub: 'Bio, skills, experience' },
-          { icon: '🖼️', bg: '#FCE7F3', label: 'Portfolio', sub: '4 photos' },
-          { icon: '🗺️', bg: '#DCFCE7', label: 'Service areas & hours', sub: 'Bodija, Ring Road +2' },
-          { icon: '🪪', bg: '#EDE9FE', label: 'Verification', tag: 'Verified' },
-        ]} />
-        <Group title="Earnings" items={[
-          { icon: '🏦', bg: '#FEF3C7', label: 'Payout details', sub: 'Coming soon' },
-          { icon: '💬', bg: '#E0F2FE', label: 'Ratings & reviews', sub: '42 reviews' },
-        ]} />
-      </>)}
 
-      <Group title="Preferences" items={[
-        { icon: '🔔', bg: '#FEE2E2', label: 'Push notifications', toggle: true },
-        { icon: '🌍', bg: '#E0F2FE', label: 'Language', sub: 'English (Nigeria)' },
-        { icon: '🔒', bg: '#E5E7EB', label: 'Privacy & consent' },
-      ]} />
-      <Group title="Support" items={[
-        { icon: '🛟', bg: '#DCFCE7', label: 'Help centre' },
-        { icon: '⚖️', bg: '#FEF3C7', label: 'Disputes & reports' },
-        { icon: '📄', bg: '#E5E7EB', label: 'Terms & policies' },
-      ]} />
-
-      <TouchableOpacity onPress={async () => { await logoutSession(); nav.reset('welcome'); }} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
-        <Text style={{ color: colors.danger, fontWeight: '800' }}>↪  Log out</Text>
-      </TouchableOpacity>
-      <Text style={{ textAlign: 'center', color: '#9CA3AF', fontSize: 11, marginTop: 14 }}>handygo · Find. Book. Get It Done · v0.1 prototype</Text>
+        <TouchableOpacity onPress={async () => { await logoutSession(); nav.reset('welcome'); }} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
+          <Text style={{ color: colors.danger, fontWeight: '800' }}>↪  Log out</Text>
+        </TouchableOpacity>
+        <Text style={{ textAlign: 'center', color: '#9CA3AF', fontSize: 11, marginTop: 14 }}>handygo · Find. Book. Get It Done · v0.1</Text>
       </ScrollView>
     </View>
   );
