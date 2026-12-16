@@ -19,6 +19,8 @@ export const session: {
   name: string;
   contact: string;
   email: string | null;
+  phoneVerified: boolean;
+  emailVerified: boolean;
   verified: boolean;
 } = {
   id: '',
@@ -26,6 +28,8 @@ export const session: {
   name: 'Tola Kareem',
   contact: '0803 123 4567',
   email: null,
+  phoneVerified: false,
+  emailVerified: false,
   verified: false,
 };
 
@@ -35,12 +39,16 @@ export function syncSession(user: ApiUser) {
   session.name = user.fullName;
   session.contact = user.phone || user.email || '';
   session.email = user.email;
-  session.verified = Boolean(user.verifiedAt);
+  session.phoneVerified = Boolean(user.phoneVerifiedAt);
+  session.emailVerified = Boolean(user.emailVerifiedAt);
+  session.verified = Boolean(user.phoneVerifiedAt || user.emailVerifiedAt);
 }
 
 export async function logoutSession() {
   await authApi.logout();
   session.id = '';
+  session.phoneVerified = false;
+  session.emailVerified = false;
   session.verified = false;
 }
 
@@ -291,14 +299,17 @@ export function Signup({ nav }: { nav: Nav }) {
       syncSession(payload.user);
 
       const identifier = payload.user.phone || payload.user.email || phone.trim();
+      const verifyPurpose: OtpPurpose = payload.user.phone
+        ? 'PHONE_VERIFICATION'
+        : 'EMAIL_VERIFICATION';
       const otpRes = await authApi.requestOtp({
         identifier,
-        purpose: 'VERIFY_CONTACT',
+        purpose: verifyPurpose,
       });
 
       nav.push('otp', {
         identifier,
-        purpose: 'VERIFY_CONTACT' as OtpPurpose,
+        purpose: verifyPurpose,
         devCode: otpRes.devCode,
       });
     } catch (e) {
@@ -558,7 +569,9 @@ export function Otp({
   params?: { identifier?: string; purpose?: OtpPurpose; devCode?: string };
 }) {
   const identifier = params?.identifier || session.contact;
-  const purpose: OtpPurpose = params?.purpose || 'VERIFY_CONTACT';
+  const purpose: OtpPurpose =
+    params?.purpose ||
+    (identifier.includes('@') ? 'EMAIL_VERIFICATION' : 'PHONE_VERIFICATION');
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState<string | undefined>(params?.devCode);
   const [secs, setSecs] = useState(30);

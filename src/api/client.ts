@@ -1,13 +1,21 @@
+import { Platform } from 'react-native';
 import { storage } from './storage';
 
-const STORAGE_KEY = 'handygo_auth_session_v1';
+const NATIVE_REFRESH_KEY = 'handygo_native_refresh_v1';
+const REQUEST_TIMEOUT_MS = 12_000;
 
-export const API_BASE_URL = (
+export const API_ORIGIN = (
   process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000'
 ).replace(/\/+$/, '');
 
+export const API_BASE_URL = `${API_ORIGIN}/api/v1`;
+
 export type ApiRole = 'CUSTOMER' | 'ARTISAN' | 'ADMIN';
-export type OtpPurpose = 'VERIFY_CONTACT' | 'PASSWORD_RESET' | 'LOGIN_OTP';
+export type OtpPurpose =
+  | 'PHONE_VERIFICATION'
+  | 'EMAIL_VERIFICATION'
+  | 'PASSWORD_RESET'
+  | 'LOGIN_OTP';
 
 export interface ApiUser {
   id: string;
@@ -16,7 +24,8 @@ export interface ApiUser {
   fullName: string;
   role: ApiRole;
   status: string;
-  verifiedAt: string | null;
+  phoneVerifiedAt: string | null;
+  emailVerifiedAt: string | null;
   createdAt: string;
   artisan?: {
     id: string;
@@ -29,47 +38,69 @@ export interface ApiUser {
 export interface AuthPayload {
   accessToken: string;
   refreshToken: string;
+  sessionId: string;
   user: ApiUser;
 }
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code: string;
+  constructor(status: number, message: string, code = 'ERROR') {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-let cachedAuth: AuthPayload | null = null;
+const isWeb = Platform.OS === 'web';
 
-export function getCachedAuth(): AuthPayload | null {
-  return cachedAuth;
+// Access token lives ONLY in memory (never in localStorage).
+// On web, the long-lived refresh token lives strictly in the backend's HttpOnly cookie.
+// On native iOS/Android, the refresh token is persisted via storage (Expo SecureStore adapter).
+let memoryAccessToken: string | null = null;
+let memoryUser: ApiUser | null = null;
+let inFlightRefresh: Promise<AuthPayload | null> | null = null;
+
+type SessionListener = () => void;
+const expiredListeners = new Set<SessionListener>();
+
+export function onSessionExpired(listener: SessionListener): () => void {
+  expiredListeners.add(listener);
+  return () => expiredListeners.delete(listener);
 }
 
-export async function saveAuth(payload: AuthPayload): Promise<void> {
-  cachedAuth = payload;
-  await storage.setItem(STORAGE_KEY, JSON.stringify(payload));
-}
-
-export async function clearAuth(): Promise<void> {
-  cachedAuth = null;
-  await storage.removeItem(STORAGE_KEY);
-}
-
-export async function loadStoredAuth(): Promise<AuthPayload | null> {
-  if (cachedAuth) return cachedAuth;
-  const raw = await storage.getItem(STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as AuthPayload;
-    if (parsed?.accessToken && parsed?.refreshToken && parsed?.user?.id) {
-      cachedAuth = parsed;
-      return parsed;
+function notifySessionExpired() {
+  for (const fn of expiredListeners) {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
     }
-  } catch {
-    await storage.removeItem(STORAGE_KEY);
   }
-  return null;
+}
+
+export function isAuthenticated(): boolean {
+  return Boolean(memoryAccessToken && memoryUser);
+}
+
+export function getCurrentAuthUser(): ApiUser | null {
+  return memoryUser;
+}
+
+async function persistAuth(payload: AuthPayload): Promise<void> {
+  memoryAccessToken = payload.accessToken;
+  memoryUser = payload.user;
+  if (!isWeb && payload.refreshToken) {
+    await storage.setItem(NATIVE_REFRESH_KEY, payload.refreshToken);
+  }
+}
+
+export async function clearLocalAuth(): Promise<void> {
+  memoryAccessToken = null;
+  memoryUser = null;
+  if (!isWeb) {
+    await storage.removeItem(NATIVE_REFRESH_KEY);
+  }
 }
 
 function extractMessage(body: any, fallback: string): string {
@@ -88,44 +119,77 @@ async function rawFetch<T>(
   options: RequestInit & { token?: string } = {},
 ): Promise<T> {
   const { token, headers, ...rest } = options;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
+      credentials: 'include',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(headers || {}),
       },
     });
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(0, 'Request timed out. Please check your connection.', 'TIMEOUT');
+    }
     throw new ApiError(
       0,
-      'Cannot reach the Handygo server. Make sure the backend is running.',
+      'Cannot reach the Handygo server. Check your internet or backend server.',
+      'NETWORK_ERROR',
     );
+  } finally {
+    clearTimeout(timeout);
   }
 
   const body = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new ApiError(res.status, extractMessage(body, `Request failed (${res.status})`));
+    throw new ApiError(
+      res.status,
+      extractMessage(body, `Request failed (${res.status})`),
+      body?.error || 'API_ERROR',
+    );
   }
   return body as T;
 }
 
-async function refreshSession(): Promise<AuthPayload | null> {
-  const current = await loadStoredAuth();
-  if (!current?.refreshToken) return null;
-  try {
-    const refreshed = await rawFetch<AuthPayload>('/auth/refresh', {
-      method: 'POST',
-      body: JSON.stringify({ refreshToken: current.refreshToken }),
-    });
-    await saveAuth(refreshed);
-    return refreshed;
-  } catch {
-    await clearAuth();
-    return null;
+/**
+ * Single-flight refresh lock: prevents simultaneous 401 responses from triggering
+ * competing refresh calls that would trip rotating-token reuse detection.
+ */
+export function refreshAccessToken(): Promise<AuthPayload | null> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
   }
+
+  inFlightRefresh = (async () => {
+    try {
+      const nativeRefresh = isWeb ? null : await storage.getItem(NATIVE_REFRESH_KEY);
+      if (!isWeb && !nativeRefresh) {
+        await clearLocalAuth();
+        return null;
+      }
+
+      const payload = await rawFetch<AuthPayload>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify(nativeRefresh ? { refreshToken: nativeRefresh } : {}),
+      });
+      await persistAuth(payload);
+      return payload;
+    } catch {
+      await clearLocalAuth();
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
 }
 
 export async function apiRequest<T>(
@@ -137,18 +201,29 @@ export async function apiRequest<T>(
     return rawFetch<T>(path, rest);
   }
 
-  const current = await loadStoredAuth();
-  if (!current?.accessToken) {
-    throw new ApiError(401, 'Please log in to continue.');
+  if (!memoryAccessToken) {
+    const refreshed = await refreshAccessToken();
+    if (!refreshed) {
+      notifySessionExpired();
+      throw new ApiError(401, 'Please log in to continue.', 'UNAUTHORIZED');
+    }
   }
 
   try {
-    return await rawFetch<T>(path, { ...rest, token: current.accessToken });
+    return await rawFetch<T>(path, { ...rest, token: memoryAccessToken ?? undefined });
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      const refreshed = await refreshSession();
-      if (refreshed?.accessToken) {
-        return rawFetch<T>(path, { ...rest, token: refreshed.accessToken });
+    if (err instanceof ApiError) {
+      if (err.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed?.accessToken) {
+          return rawFetch<T>(path, { ...rest, token: refreshed.accessToken });
+        }
+        await clearLocalAuth();
+        notifySessionExpired();
+      } else if (err.status === 403 && /suspended|closed/i.test(err.message)) {
+        // Account was suspended or closed server-side
+        await clearLocalAuth();
+        notifySessionExpired();
       }
     }
     throw err;
@@ -165,25 +240,37 @@ export const authApi = {
   }): Promise<AuthPayload> {
     const payload = await apiRequest<AuthPayload>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        deviceType: isWeb ? 'web' : Platform.OS,
+      }),
     });
-    await saveAuth(payload);
+    await persistAuth(payload);
     return payload;
   },
 
   async login(data: { identifier: string; password: string }): Promise<AuthPayload> {
     const payload = await apiRequest<AuthPayload>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        deviceType: isWeb ? 'web' : Platform.OS,
+      }),
     });
-    await saveAuth(payload);
+    await persistAuth(payload);
     return payload;
   },
 
   async requestOtp(data: {
     identifier: string;
     purpose?: OtpPurpose;
-  }): Promise<{ sent: boolean; message: string; expiresInSeconds?: number; devCode?: string }> {
+  }): Promise<{
+    sent: boolean;
+    message: string;
+    purpose?: OtpPurpose;
+    expiresInSeconds?: number;
+    devCode?: string;
+  }> {
     return apiRequest('/auth/otp/request', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -197,13 +284,12 @@ export const authApi = {
   }): Promise<{ verified: boolean } & AuthPayload> {
     const payload = await apiRequest<{ verified: boolean } & AuthPayload>('/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        deviceType: isWeb ? 'web' : Platform.OS,
+      }),
     });
-    await saveAuth({
-      accessToken: payload.accessToken,
-      refreshToken: payload.refreshToken,
-      user: payload.user,
-    });
+    await persistAuth(payload);
     return payload;
   },
 
@@ -234,22 +320,38 @@ export const authApi = {
   },
 
   async restoreSession(): Promise<ApiUser | null> {
-    const stored = await loadStoredAuth();
-    if (!stored) return null;
+    // On web, browser automatically sends HttpOnly refresh cookie; on native, uses stored token.
+    const refreshed = await refreshAccessToken();
+    if (!refreshed) return null;
     try {
       const { user } = await this.me();
-      const latest = getCachedAuth();
-      if (latest) {
-        await saveAuth({ ...latest, user });
-      }
+      memoryUser = user;
       return user;
     } catch {
-      await clearAuth();
+      await clearLocalAuth();
       return null;
     }
   },
 
   async logout(): Promise<void> {
-    await clearAuth();
+    const nativeRefresh = isWeb ? null : await storage.getItem(NATIVE_REFRESH_KEY);
+    try {
+      await rawFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify(nativeRefresh ? { refreshToken: nativeRefresh } : {}),
+      });
+    } catch {
+      // Always clear local state even if offline
+    } finally {
+      await clearLocalAuth();
+    }
+  },
+
+  async logoutAll(): Promise<void> {
+    try {
+      await apiRequest('/auth/logout-all', { method: 'POST', auth: true });
+    } finally {
+      await clearLocalAuth();
+    }
   },
 };
