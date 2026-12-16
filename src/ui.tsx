@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Image, ViewStyle, TextStyle } from 'react-native';
+import { resolveMediaUrl } from './api/media';
 import { colors, radius } from './theme';
 
 export const Logo = ({ width = 180 }: { width?: number }) => (
@@ -31,11 +32,30 @@ export const Badge = ({ text, color = colors.green, bg }: { text: string; color?
   </View>
 );
 
-export const Avatar = ({ initials, size = 48 }: { initials: string; size?: number }) => (
-  <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' }}>
-    <Text style={{ color: '#fff', fontWeight: '800', fontSize: size / 2.8 }}>{initials}</Text>
-  </View>
-);
+export const Avatar = ({
+  initials,
+  size = 48,
+  photoUrl,
+}: {
+  initials: string;
+  size?: number;
+  photoUrl?: string | null;
+}) => {
+  const uri = resolveMediaUrl(photoUrl);
+  if (uri) {
+    return (
+      <Image
+        source={{ uri }}
+        style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.blue }}
+      />
+    );
+  }
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color: '#fff', fontWeight: '800', fontSize: size / 2.8 }}>{initials}</Text>
+    </View>
+  );
+};
 
 export const Stars = ({ rating, count }: { rating: number; count?: number }) => (
   <Text style={{ color: colors.warn, fontWeight: '700', fontSize: 13 }}>

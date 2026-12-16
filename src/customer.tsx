@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { Image, ScrollView, View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import { Nav } from './nav';
 import { colors } from './theme';
 import { categories, artisans, quotes, naira } from './data';
@@ -260,6 +261,22 @@ export function PostJob({ nav }: { nav: Nav }) {
   const [mode, setMode] = useState('Urgent');
   const [when, setWhen] = useState('Tomorrow, morning');
   const [dispatch, setDispatch] = useState<'match' | 'direct'>('match');
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  const handleAddJobPhoto = async () => {
+    setPhotoError(null);
+    setUploadingPhoto(true);
+    try {
+      const uploaded = await pickAndUploadImage('jobs');
+      if (uploaded) setPhotos(prev => [...prev, uploaded.url]);
+    } catch (e: any) {
+      setPhotoError(e?.message || 'Could not upload photo');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const steps = ['Service', 'Details', 'Location', 'Review'];
   const catObj = categories.find(c => c.id === catId) || categories[0];
@@ -342,19 +359,34 @@ export function PostJob({ nav }: { nav: Nav }) {
               />
               <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 4 }}>Photos (helps artisans quote accurately)</Text>
               <Muted style={{ fontSize: 11.5, marginBottom: 10 }}>Avoid including people, IDs, or private documents in photos.</Muted>
-              <Row>
-                {['🪑', '🚪'].map((e, i) => (
-                  <View key={i} style={{ width: 82, height: 82, marginRight: 10, borderRadius: 16, backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 30 }}>{e}</Text>
-                    <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: colors.green, borderRadius: 8, width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
-                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>✓</Text>
+              {photoError && (
+                <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700', marginBottom: 8 }}>⚠ {photoError}</Text>
+              )}
+              <Row style={{ flexWrap: 'wrap' }}>
+                {photos.map((url, i) => (
+                  <TouchableOpacity
+                    key={url + i}
+                    onPress={() => setPhotos(prev => prev.filter((_, idx) => idx !== i))}
+                    style={{ width: 82, height: 82, marginRight: 10, marginBottom: 8, borderRadius: 16, overflow: 'hidden', backgroundColor: '#EEF2FF' }}
+                  >
+                    <Image source={{ uri: resolveMediaUrl(url) || url }} style={{ width: '100%', height: '100%' }} />
+                    <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(11,26,87,0.75)', borderRadius: 9, width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>✕</Text>
                     </View>
-                  </View>
+                  </TouchableOpacity>
                 ))}
-                <TouchableOpacity style={{ width: 82, height: 82, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.blue, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 22, color: colors.blue }}>＋</Text>
-                  <Text style={{ fontSize: 10.5, color: colors.blue, fontWeight: '700' }}>Add</Text>
-                </TouchableOpacity>
+                {photos.length < 5 && (
+                  <TouchableOpacity
+                    onPress={handleAddJobPhoto}
+                    disabled={uploadingPhoto}
+                    style={{ width: 82, height: 82, marginBottom: 8, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.blue, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ fontSize: 22, color: colors.blue }}>{uploadingPhoto ? '…' : '＋'}</Text>
+                    <Text style={{ fontSize: 10.5, color: colors.blue, fontWeight: '700' }}>
+                      {uploadingPhoto ? 'Uploading' : 'Add'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </Row>
             </View>
           )}

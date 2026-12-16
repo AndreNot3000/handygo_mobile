@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   ScrollView,
   Text,
   TextInput,
@@ -8,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { ApiError, ApiUser, OtpPurpose, authApi } from './api/client';
+import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import { categories } from './data';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
@@ -19,6 +21,7 @@ export const session: {
   name: string;
   contact: string;
   email: string | null;
+  photoUrl: string | null;
   phoneVerified: boolean;
   emailVerified: boolean;
   verified: boolean;
@@ -28,6 +31,7 @@ export const session: {
   name: 'Tola Kareem',
   contact: '0803 123 4567',
   email: null,
+  photoUrl: null,
   phoneVerified: false,
   emailVerified: false,
   verified: false,
@@ -39,6 +43,7 @@ export function syncSession(user: ApiUser) {
   session.name = user.fullName;
   session.contact = user.phone || user.email || '';
   session.email = user.email;
+  session.photoUrl = user.photoUrl ?? null;
   session.phoneVerified = Boolean(user.phoneVerifiedAt);
   session.emailVerified = Boolean(user.emailVerifiedAt);
   session.verified = Boolean(user.phoneVerifiedAt || user.emailVerifiedAt);
@@ -47,6 +52,7 @@ export function syncSession(user: ApiUser) {
 export async function logoutSession() {
   await authApi.logout();
   session.id = '';
+  session.photoUrl = null;
   session.phoneVerified = false;
   session.emailVerified = false;
   session.verified = false;
@@ -730,7 +736,22 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
   const [days, setDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   const [skills, setSkills] = useState('');
   const [yrs, setYrs] = useState('');
+  const [portfolioUrls, setPortfolioUrls] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [agree, setAgree] = useState(false);
+  const addPortfolioPhoto = async () => {
+    setUploadErr(null);
+    setUploading(true);
+    try {
+      const uploaded = await pickAndUploadImage('portfolio');
+      if (uploaded) setPortfolioUrls(prev => [...prev, uploaded.url]);
+    } catch (e) {
+      setUploadErr(errMsg(e));
+    } finally {
+      setUploading(false);
+    }
+  };
   const toggle = (l: string[], set: (v: string[]) => void, v: string) =>
     set(l.includes(v) ? l.filter(x => x !== v) : [...l, v]);
   const titles = ['Your services', 'Experience', 'Work samples', 'Coverage & hours', 'Review & submit'];
@@ -763,10 +784,32 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
         {step === 2 && (
           <>
             <Muted style={{ marginBottom: 10 }}>Add photos of previous work. Customers rely on these to choose you.</Muted>
+            <ErrorBox message={uploadErr} />
             <Row style={{ flexWrap: 'wrap' }}>
-              {['📷', '📷', '+', '+', '+', '+'].map((e, i) => (
-                <View
-                  key={i}
+              {portfolioUrls.map((url, i) => (
+                <TouchableOpacity
+                  key={url + i}
+                  onPress={() => setPortfolioUrls(prev => prev.filter((_, idx) => idx !== i))}
+                  style={{
+                    width: '30%',
+                    aspectRatio: 1,
+                    marginRight: '3%',
+                    marginBottom: 10,
+                    borderRadius: radius.md,
+                    overflow: 'hidden',
+                    backgroundColor: '#E0E7FF',
+                  }}
+                >
+                  <Image source={{ uri: resolveMediaUrl(url) || url }} style={{ width: '100%', height: '100%' }} />
+                  <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(11,26,87,0.75)', borderRadius: 10, width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>✕</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+              {portfolioUrls.length < 6 && (
+                <TouchableOpacity
+                  onPress={addPortfolioPhoto}
+                  disabled={uploading}
                   style={{
                     width: '30%',
                     aspectRatio: 1,
@@ -776,14 +819,17 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
                     borderWidth: 1.5,
                     borderStyle: 'dashed',
                     borderColor: colors.blue,
-                    backgroundColor: i < 2 ? '#E0E7FF' : '#fff',
+                    backgroundColor: '#fff',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ fontSize: 26 }}>{e}</Text>
-                </View>
-              ))}
+                  <Text style={{ fontSize: 24, color: colors.blue }}>{uploading ? '…' : '+'}</Text>
+                  <Text style={{ fontSize: 10, color: colors.blue, fontWeight: '700', marginTop: 2 }}>
+                    {uploading ? 'Uploading' : 'Add photo'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </Row>
             <Btn title="Upload trade certificate (optional)" kind="outline" small />
           </>

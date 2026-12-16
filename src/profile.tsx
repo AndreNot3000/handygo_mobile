@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { ScrollView, View, Text, TouchableOpacity, Switch } from 'react-native';
 import { Nav } from './nav';
 import { colors } from './theme';
+import { apiRequest } from './api/client';
+import { pickAndUploadImage } from './api/media';
 import { Avatar, Badge, Row } from './ui';
 import { logoutSession, session } from './auth';
 
@@ -37,7 +39,31 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
   const isC = role === 'customer';
   const name = session.name || (isC ? 'Customer' : 'Artisan');
   const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'HG';
+  const [photoUrl, setPhotoUrl] = useState<string | null>(session.photoUrl);
+  const [uploading, setUploading] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const stats = isC ? [['3', 'Jobs posted'], ['2', 'Completed'], ['4', 'Saved']] : [['4.8 ★', 'Rating'], ['57', 'Jobs done'], ['96%', 'Response']];
+
+  const handleAvatarUpload = async () => {
+    setUploadMsg(null);
+    setUploading(true);
+    try {
+      const uploaded = await pickAndUploadImage('avatars');
+      if (!uploaded) return;
+      await apiRequest('/profiles/me', {
+        method: 'PATCH',
+        auth: true,
+        body: JSON.stringify({ photoUrl: uploaded.url }),
+      });
+      session.photoUrl = uploaded.url;
+      setPhotoUrl(uploaded.url);
+      setUploadMsg('✓ Profile photo updated');
+    } catch (e: any) {
+      setUploadMsg(e?.message || 'Could not upload photo');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -60,10 +86,11 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
         <View style={{ marginHorizontal: 20, backgroundColor: colors.navy, borderRadius: 24, padding: 20, alignItems: 'center', overflow: 'hidden', ...shadow }}>
           <View style={{ position: 'absolute', right: -45, top: -45, width: 150, height: 150, borderRadius: 75, backgroundColor: colors.blue, opacity: 0.3 }} />
           <View style={{ position: 'absolute', left: -50, bottom: -55, width: 140, height: 140, borderRadius: 70, backgroundColor: colors.green, opacity: 0.22 }} />
-          <View style={{ padding: 4, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.25)' }}>
-            <View style={{ padding: 3, borderRadius: 48, backgroundColor: '#fff' }}><Avatar initials={initials} size={78} /></View>
-            <View style={{ position: 'absolute', right: 4, bottom: 4, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.green, borderWidth: 3, borderColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>📷</Text></View>
-          </View>
+          <TouchableOpacity activeOpacity={0.85} onPress={handleAvatarUpload} disabled={uploading} style={{ padding: 4, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.25)' }}>
+            <View style={{ padding: 3, borderRadius: 48, backgroundColor: '#fff' }}><Avatar initials={initials} photoUrl={photoUrl} size={78} /></View>
+            <View style={{ position: 'absolute', right: 4, bottom: 4, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.green, borderWidth: 3, borderColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>{uploading ? '…' : '📷'}</Text></View>
+          </TouchableOpacity>
+          {uploadMsg && <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>{uploadMsg}</Text>}
           <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{name}</Text>
           <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{session.contact || (isC ? 'Ibadan' : 'Carpenter · Bodija, Ibadan')}</Text>
           <Row style={{ marginTop: 10 }}>

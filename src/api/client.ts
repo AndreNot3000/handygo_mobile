@@ -22,6 +22,7 @@ export interface ApiUser {
   email: string | null;
   phone: string | null;
   fullName: string;
+  photoUrl?: string | null;
   role: ApiRole;
   status: string;
   phoneVerifiedAt: string | null;
@@ -81,6 +82,10 @@ function notifySessionExpired() {
 
 export function isAuthenticated(): boolean {
   return Boolean(memoryAccessToken && memoryUser);
+}
+
+export function getAccessToken(): string | null {
+  return memoryAccessToken;
 }
 
 export function getCurrentAuthUser(): ApiUser | null {
