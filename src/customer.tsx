@@ -1,0 +1,973 @@
+import React, { useState } from 'react';
+import { ScrollView, View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { Nav } from './nav';
+import { colors } from './theme';
+import { categories, artisans, quotes, naira } from './data';
+import { Avatar, Badge, Btn, Chip, Muted, Row, Stars, Timeline } from './ui';
+
+const shadow: any = {
+  shadowColor: '#0B1A57',
+  shadowOpacity: 0.08,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 5 },
+  elevation: 3,
+  boxShadow: '0 6px 18px rgba(11,26,87,0.08)',
+};
+
+const tint: Record<string, string> = {
+  carpentry: '#FEF3C7', plumbing: '#DBEAFE', electrical: '#FEF9C3', painting: '#FCE7F3',
+  ac: '#CFFAFE', generator: '#FFEDD5', welding: '#FEE2E2', masonry: '#E7E5E4',
+};
+
+const CurvedHero = ({
+  title,
+  subtitle,
+  onBack,
+  right,
+  bottomPad = 52,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  right?: React.ReactNode;
+  bottomPad?: number;
+  children?: React.ReactNode;
+}) => (
+  <View
+    style={{
+      backgroundColor: colors.navy,
+      paddingTop: 18,
+      paddingHorizontal: 20,
+      paddingBottom: bottomPad,
+      borderBottomLeftRadius: 32,
+      borderBottomRightRadius: 32,
+      overflow: 'hidden',
+    }}
+  >
+    <View style={{ position: 'absolute', right: -45, top: -45, width: 180, height: 180, borderRadius: 90, backgroundColor: colors.blue, opacity: 0.32 }} />
+    <View style={{ position: 'absolute', left: -55, bottom: -65, width: 160, height: 160, borderRadius: 80, backgroundColor: colors.green, opacity: 0.22 }} />
+    <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <Row style={{ flex: 1 }}>
+        {onBack && (
+          <TouchableOpacity
+            onPress={onBack}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: 'rgba(255,255,255,0.14)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginRight: 12,
+            }}
+          >
+            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800' }}>←</Text>
+          </TouchableOpacity>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800' }} numberOfLines={1}>{title}</Text>
+          {subtitle && <Text style={{ color: '#CBD5E1', fontSize: 12.5, marginTop: 2 }}>{subtitle}</Text>}
+        </View>
+      </Row>
+      {right}
+    </Row>
+    {children}
+  </View>
+);
+
+/* ============================================================
+   1. ARTISAN DETAIL (PUBLIC PROFILE)
+   ============================================================ */
+
+export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
+  const a = artisans.find(x => x.id === id) || artisans[0];
+  const [saved, setSaved] = useState(false);
+  const catName = categories.find(c => c.id === a.category)?.name || 'Service';
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CurvedHero
+        title="Artisan Profile"
+        subtitle={`${catName} · ${a.area}`}
+        onBack={nav.pop}
+        bottomPad={16}
+        right={
+          <TouchableOpacity
+            onPress={() => setSaved(!saved)}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 19,
+              backgroundColor: 'rgba(255,255,255,0.16)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontSize: 18 }}>{saved ? '❤️' : '🤍'}</Text>
+          </TouchableOpacity>
+        }
+      />
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        {/* Identity banner card */}
+        <View style={{ marginHorizontal: 20, backgroundColor: colors.navy, borderRadius: 24, padding: 20, alignItems: 'center', overflow: 'hidden', ...shadow }}>
+          <View style={{ position: 'absolute', right: -45, top: -45, width: 150, height: 150, borderRadius: 75, backgroundColor: colors.blue, opacity: 0.3 }} />
+          <View style={{ position: 'absolute', left: -50, bottom: -55, width: 140, height: 140, borderRadius: 70, backgroundColor: colors.green, opacity: 0.22 }} />
+          <View style={{ padding: 4, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.22)' }}>
+            <View style={{ padding: 3, borderRadius: 48, backgroundColor: '#fff' }}>
+              <Avatar initials={a.initials} size={78} />
+            </View>
+            <View
+              style={{
+                position: 'absolute',
+                right: 5,
+                bottom: 5,
+                width: 18,
+                height: 18,
+                borderRadius: 9,
+                backgroundColor: a.available ? colors.green : colors.warn,
+                borderWidth: 3,
+                borderColor: colors.navy,
+              }}
+            />
+          </View>
+          <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{a.name}</Text>
+          <Text style={{ color: '#CBD5E1', fontSize: 13, marginTop: 2 }}>{catName} · {a.years} years experience · {a.area}</Text>
+          <Row style={{ marginTop: 10 }}>
+            {a.verified && (
+              <View style={{ backgroundColor: 'rgba(29,185,84,0.24)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginRight: 8 }}>
+                <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '800' }}>✓ Identity verified</Text>
+              </View>
+            )}
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5 }}>
+              <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>
+                {a.available ? '● Available now' : '● Busy today'}
+              </Text>
+            </View>
+          </Row>
+        </View>
+
+        {/* 3-stat card */}
+        <Row style={{ marginTop: 14, marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
+          {[
+            [`${a.rating.toFixed(1)} ★`, `${a.reviews} reviews`, colors.warn],
+            [String(a.jobs), 'Jobs done', colors.navy],
+            [a.distance, 'Away', colors.green],
+          ].map(([v, l, c], i) => (
+            <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
+              <Text style={{ color: c, fontSize: 18, fontWeight: '800' }}>{v}</Text>
+              <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 2 }}>{l}</Text>
+            </View>
+          ))}
+        </Row>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
+          {/* About */}
+          <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5 }}>About</Text>
+            <Muted style={{ marginTop: 6 }}>{a.summary} Reliable workmanship with transparent quotes before work begins.</Muted>
+
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 14, marginBottom: 8 }}>Service areas in Ibadan</Text>
+            <Row style={{ flexWrap: 'wrap' }}>
+              {[a.area, 'Ring Road', 'Agodi', 'Challenge'].map(area => (
+                <View key={area} style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 6, marginRight: 6, marginBottom: 6 }}>
+                  <Text style={{ color: colors.navy, fontSize: 12, fontWeight: '700' }}>📍 {area}</Text>
+                </View>
+              ))}
+            </Row>
+          </View>
+
+          {/* Work samples */}
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 10 }}>Work samples</Text>
+          <Row style={{ marginBottom: 16 }}>
+            {[
+              ['🪑', 'Cabinet repair', '#FEF3C7'],
+              ['🚪', 'Oak door fit', '#DBEAFE'],
+              ['🗄️', 'Wardrobe', '#DCFCE7'],
+            ].map(([emoji, cap, bg], i) => (
+              <View
+                key={cap}
+                style={{
+                  flex: 1,
+                  backgroundColor: '#fff',
+                  borderRadius: 16,
+                  padding: 8,
+                  marginLeft: i ? 8 : 0,
+                  ...shadow,
+                }}
+              >
+                <View style={{ height: 74, borderRadius: 12, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ fontSize: 32 }}>{emoji}</Text>
+                </View>
+                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 11, textAlign: 'center', marginTop: 6 }} numberOfLines={1}>{cap}</Text>
+              </View>
+            ))}
+          </Row>
+
+          {/* Reviews */}
+          <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>Customer reviews</Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{a.reviews} total</Text>
+          </Row>
+          {[
+            { name: 'Ngozi E.', init: 'NE', rating: 5, time: '2 weeks ago', body: 'Neat work and arrived right on time. Quote matched the final bill.' },
+            { name: 'Kehinde O.', init: 'KO', rating: 4, time: '1 month ago', body: 'Good finish and polite communication. Took an extra morning to dry.' },
+          ].map(rev => (
+            <View key={rev.name} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 12, ...shadow }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Row>
+                  <Avatar initials={rev.init} size={32} />
+                  <View style={{ marginLeft: 10 }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>{rev.name}</Text>
+                    <Text style={{ color: colors.muted, fontSize: 11 }}>{rev.time}</Text>
+                  </View>
+                </Row>
+                <Stars rating={rev.rating} />
+              </Row>
+              <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginTop: 8 }}>{rev.body}</Text>
+            </View>
+          ))}
+
+          {/* Verification disclosure */}
+          <View style={{ backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12, marginBottom: 16 }}>
+            <Text style={{ color: colors.navy, fontSize: 12, lineHeight: 18 }}>
+              🛡️ The ID badge confirms an identity check only — it is not a trade certification. Exact personal address is never shared publicly.
+            </Text>
+          </View>
+
+          {/* Action bar */}
+          <Row>
+            <Btn title="💬 Message" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => nav.push('chat', { who: a.name })} />
+            <Btn title="Request quote" style={{ flex: 1.4 }} onPress={() => nav.push('postJob')} />
+          </Row>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/* ============================================================
+   2. POST A JOB (4-STEP WIZARD)
+   ============================================================ */
+
+export function PostJob({ nav }: { nav: Nav }) {
+  const [step, setStep] = useState(0);
+  const [catId, setCatId] = useState('carpentry');
+  const [title, setTitle] = useState('Fix damaged kitchen cabinet');
+  const [desc, setDesc] = useState('Two cabinet doors have come off their hinges and the base board is swollen from water.');
+  const [address, setAddress] = useState('12 Bodija Estate Road, Ibadan');
+  const [mode, setMode] = useState('Urgent');
+  const [when, setWhen] = useState('Tomorrow, morning');
+  const [dispatch, setDispatch] = useState<'match' | 'direct'>('match');
+
+  const steps = ['Service', 'Details', 'Location', 'Review'];
+  const catObj = categories.find(c => c.id === catId) || categories[0];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CurvedHero
+        title="Post a Job"
+        subtitle={`Step ${step + 1} of 4 · ${steps[step]}`}
+        onBack={() => (step > 0 ? setStep(step - 1) : nav.pop())}
+        bottomPad={18}
+      >
+        <Row style={{ marginTop: 14 }}>
+          {steps.map((st, i) => (
+            <View key={st} style={{ flex: 1, marginRight: i < 3 ? 6 : 0 }}>
+              <View style={{ height: 5, borderRadius: 3, backgroundColor: i <= step ? colors.green : 'rgba(255,255,255,0.2)' }} />
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: i <= step ? '#fff' : '#94A3B8', marginTop: 5 }}>{st}</Text>
+            </View>
+          ))}
+        </Row>
+      </CurvedHero>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        <View style={{ paddingHorizontal: 20 }}>
+          {step === 0 && (
+            <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, ...shadow }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 4 }}>What service do you need?</Text>
+              <Muted style={{ marginBottom: 14 }}>Pick the closest category so we match the right artisans.</Muted>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4 }}>
+                {categories.slice(0, 8).map(c => {
+                  const sel = c.id === catId;
+                  return (
+                    <TouchableOpacity
+                      key={c.id}
+                      activeOpacity={0.85}
+                      onPress={() => setCatId(c.id)}
+                      style={{
+                        width: '25%',
+                        alignItems: 'center',
+                        paddingVertical: 8,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 60,
+                          height: 60,
+                          borderRadius: 18,
+                          backgroundColor: sel ? colors.navy : tint[c.id] || '#EEF2FF',
+                          borderWidth: sel ? 2.5 : 0,
+                          borderColor: colors.green,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text style={{ fontSize: 26 }}>{c.icon}</Text>
+                      </View>
+                      <Text style={{ fontSize: 11, fontWeight: sel ? '800' : '600', color: sel ? colors.greenDark : colors.navy, marginTop: 5 }}>{c.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {step === 1 && (
+            <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, ...shadow }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 12 }}>Describe the work</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Job title</Text>
+              <TextInput
+                value={title}
+                onChangeText={setTitle}
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 12, color: colors.navy, fontWeight: '600', marginBottom: 12 }}
+              />
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Details & symptoms</Text>
+              <TextInput
+                value={desc}
+                onChangeText={setDesc}
+                multiline
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 12, minHeight: 84, color: colors.navy, marginBottom: 14 }}
+              />
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 4 }}>Photos (helps artisans quote accurately)</Text>
+              <Muted style={{ fontSize: 11.5, marginBottom: 10 }}>Avoid including people, IDs, or private documents in photos.</Muted>
+              <Row>
+                {['🪑', '🚪'].map((e, i) => (
+                  <View key={i} style={{ width: 82, height: 82, marginRight: 10, borderRadius: 16, backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 30 }}>{e}</Text>
+                    <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: colors.green, borderRadius: 8, width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>✓</Text>
+                    </View>
+                  </View>
+                ))}
+                <TouchableOpacity style={{ width: 82, height: 82, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.blue, alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ fontSize: 22, color: colors.blue }}>＋</Text>
+                  <Text style={{ fontSize: 10.5, color: colors.blue, fontWeight: '700' }}>Add</Text>
+                </TouchableOpacity>
+              </Row>
+            </View>
+          )}
+
+          {step === 2 && (
+            <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, ...shadow }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 12 }}>Location & timing</Text>
+              {/* Styled map card */}
+              <View style={{ height: 136, borderRadius: 18, backgroundColor: '#DBEAFE', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+                <View style={{ position: 'absolute', width: 140, height: 140, borderRadius: 70, borderWidth: 1.5, borderColor: 'rgba(37,99,235,0.22)' }} />
+                <View style={{ position: 'absolute', width: 84, height: 84, borderRadius: 42, backgroundColor: 'rgba(29,185,84,0.18)' }} />
+                <Text style={{ fontSize: 34 }}>📍</Text>
+                <View style={{ backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginTop: 4 }}>
+                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 11.5 }}>Bodija, Ibadan</Text>
+                </View>
+              </View>
+
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Service address</Text>
+              <TextInput
+                value={address}
+                onChangeText={setAddress}
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, marginBottom: 10 }}
+              />
+              <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginBottom: 14 }}>
+                <Text style={{ color: colors.greenDark, fontSize: 11.5, fontWeight: '700' }}>
+                  🔒 Privacy: Artisans only see "Bodija" until you select one.
+                </Text>
+              </View>
+
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 6 }}>Urgency</Text>
+              <Row style={{ marginBottom: 12 }}>
+                {['Urgent', 'Scheduled', 'Exploratory'].map(m => <Chip key={m} label={m} active={mode === m} onPress={() => setMode(m)} />)}
+              </Row>
+
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Preferred time</Text>
+              <TextInput
+                value={when}
+                onChangeText={setWhen}
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy }}
+              />
+            </View>
+          )}
+
+          {step === 3 && (
+            <>
+              <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
+                <Row>
+                  <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: tint[catId] || '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                    <Text style={{ fontSize: 24 }}>{catObj.icon}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Badge text={mode.toUpperCase()} color={colors.green} />
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 4 }}>{title}</Text>
+                    <Muted>{catObj.name} · Bodija · {when}</Muted>
+                  </View>
+                </Row>
+                <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 10 }}>{desc}</Text>
+                <Row style={{ marginTop: 10 }}>
+                  <Badge text="📷 2 photos" color={colors.blue} />
+                  <View style={{ width: 8 }} />
+                  <Badge text="🔒 Address hidden until hired" color={colors.purple} />
+                </Row>
+              </View>
+
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 8 }}>Who should receive this request?</Text>
+              {[
+                { key: 'match', title: 'Matching artisans nearby (up to 5)', sub: `Verified ${catObj.name.toLowerCase()} specialists serving Bodija.` },
+                { key: 'direct', title: 'Only artisans I pick manually', sub: 'Choose specific providers from Explore.' },
+              ].map(opt => {
+                const act = dispatch === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => setDispatch(opt.key as any)}
+                    style={{
+                      backgroundColor: '#fff',
+                      borderRadius: 18,
+                      padding: 14,
+                      marginBottom: 10,
+                      borderWidth: 2,
+                      borderColor: act ? colors.green : colors.border,
+                      ...shadow,
+                    }}
+                  >
+                    <Row>
+                      <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: act ? colors.green : colors.muted, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
+                        {act && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.green }} />}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>{opt.title}</Text>
+                        <Muted style={{ fontSize: 12 }}>{opt.sub}</Muted>
+                      </View>
+                    </Row>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          )}
+
+          <Row style={{ marginTop: 16 }}>
+            {step > 0 && <Btn title="Back" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => setStep(step - 1)} />}
+            <Btn
+              title={step === 3 ? 'Publish job request' : 'Continue →'}
+              style={{ flex: 2 }}
+              onPress={() => (step === 3 ? nav.reset('customerTabs') : setStep(step + 1))}
+            />
+          </Row>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/* ============================================================
+   3. JOB DETAILS (QUOTE COMPARISON + SELECTED TRACKING)
+   ============================================================ */
+
+export function JobDetail({ nav }: { nav: Nav }) {
+  const [stage, setStage] = useState<'quotes' | 'selected'>('quotes');
+  const [selectedQuoteId, setSelectedQuoteId] = useState('q1');
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('Work differs from scope');
+  const [disputeSent, setDisputeSent] = useState(false);
+
+  const chosen = quotes.find(q => q.id === selectedQuoteId) || quotes[0];
+  const chosenArtisan = artisans.find(a => a.id === chosen.artisanId) || artisans[0];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CurvedHero
+        title="Job Details"
+        subtitle="Carpentry · Bodija · Posted 1h ago"
+        onBack={nav.pop}
+        bottomPad={16}
+        right={
+          <View style={{ backgroundColor: stage === 'quotes' ? 'rgba(29,185,84,0.24)' : 'rgba(59,130,246,0.3)', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5 }}>
+            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>
+              {stage === 'quotes' ? '2 QUOTES' : 'SCHEDULED'}
+            </Text>
+          </View>
+        }
+      >
+        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800', marginTop: 10 }}>Fix damaged kitchen cabinet</Text>
+      </CurvedHero>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        <View style={{ paddingHorizontal: 20 }}>
+          {stage === 'quotes' ? (
+            <>
+              <View style={{ backgroundColor: '#EEF2FF', borderRadius: 16, padding: 12, marginBottom: 14, ...shadow }}>
+                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5 }}>
+                  ⚖️ Compare quotations below. Selecting a quote locks the scope and price into an agreement.
+                </Text>
+              </View>
+
+              {quotes.map((q, idx) => {
+                const a = artisans.find(x => x.id === q.artisanId) || artisans[0];
+                return (
+                  <View key={q.id} style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
+                    <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                      <Row style={{ flex: 1 }}>
+                        <Avatar initials={a.initials} size={46} />
+                        <View style={{ marginLeft: 10, flex: 1 }}>
+                          <Row>
+                            <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15 }} numberOfLines={1}>{a.name}</Text>
+                          </Row>
+                          <Row style={{ marginTop: 2 }}>
+                            <Stars rating={a.rating} count={a.reviews} />
+                            {a.verified && <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11, marginLeft: 6 }}>✓ ID</Text>}
+                          </Row>
+                        </View>
+                      </Row>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>{naira(q.total)}</Text>
+                        {idx === 0 && <Badge text="Best match" color={colors.green} />}
+                      </View>
+                    </Row>
+
+                    <Row style={{ marginTop: 12, flexWrap: 'wrap' }}>
+                      <View style={{ backgroundColor: '#DBEAFE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                        <Text style={{ color: '#1D4ED8', fontSize: 11, fontWeight: '700' }}>{q.materials ? '✓ Materials included' : 'Labour only'}</Text>
+                      </View>
+                      <View style={{ backgroundColor: '#EDE9FE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                        <Text style={{ color: colors.purple, fontSize: 11, fontWeight: '700' }}>⏱ {q.days} days</Text>
+                      </View>
+                      <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                        <Text style={{ color: colors.navy, fontSize: 11, fontWeight: '700' }}>📅 {q.start}</Text>
+                      </View>
+                      {q.inspection && (
+                        <View style={{ backgroundColor: '#FEF3C7', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginBottom: 4 }}>
+                          <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '700' }}>🔍 Inspection first</Text>
+                        </View>
+                      )}
+                    </Row>
+
+                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 8 }}>
+                      <Text style={{ color: colors.navy, fontSize: 12.5, lineHeight: 18 }}>{q.note}</Text>
+                    </View>
+
+                    <Row style={{ marginTop: 14 }}>
+                      <Btn title="💬 Ask" kind="outline" small style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('chat', { who: a.name })} />
+                      <Btn
+                        title="Select quote"
+                        small
+                        style={{ flex: 1.5 }}
+                        onPress={() => {
+                          setSelectedQuoteId(q.id);
+                          setStage('selected');
+                        }}
+                      />
+                    </Row>
+                  </View>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              {/* Accepted agreement card */}
+              <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, borderWidth: 2, borderColor: colors.green, ...shadow }}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Badge text="✓ QUOTE LOCKED" color={colors.greenDark} />
+                  <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>{naira(chosen.total)}</Text>
+                </Row>
+                <Row style={{ marginTop: 12 }}>
+                  <Avatar initials={chosenArtisan.initials} size={44} />
+                  <View style={{ marginLeft: 10, flex: 1 }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5 }}>{chosenArtisan.name}</Text>
+                    <Muted>Scheduled: {chosen.start} · {chosen.days} days est.</Muted>
+                  </View>
+                </Row>
+                <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginTop: 12 }}>
+                  <Text style={{ color: colors.greenDark, fontSize: 12, fontWeight: '600' }}>
+                    🔒 Accepted price is protected. Any extra work requires your written approval via a change request.
+                  </Text>
+                </View>
+              </View>
+
+              {/* Timeline card */}
+              <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginBottom: 12 }}>Job progress</Text>
+                <Timeline
+                  steps={[
+                    'Request posted',
+                    'Quote selected',
+                    'Artisan confirmed',
+                    'Scheduled',
+                    'In progress',
+                    'Completion submitted',
+                    'Confirmed & reviewed',
+                  ]}
+                  current={3}
+                />
+              </View>
+
+              <Row style={{ marginBottom: 10 }}>
+                <Btn title="💬 Message" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => nav.push('chat', { who: chosenArtisan.name })} />
+                <Btn title="Confirm done" style={{ flex: 1.3 }} onPress={() => nav.push('review')} />
+              </Row>
+
+              {/* Dispute / report accordion */}
+              <TouchableOpacity onPress={() => setDisputeOpen(!disputeOpen)} style={{ alignItems: 'center', paddingVertical: 8 }}>
+                <Text style={{ color: colors.danger, fontWeight: '700', fontSize: 13 }}>
+                  {disputeOpen ? 'Hide report form ▲' : '⚖️ Report a problem / open dispute'}
+                </Text>
+              </TouchableOpacity>
+              {disputeOpen && (
+                <View style={{ backgroundColor: '#FEF2F2', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#FECACA', marginTop: 4 }}>
+                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14, marginBottom: 8 }}>What went wrong?</Text>
+                  <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                    {['Work differs from scope', 'Artisan did not attend', 'Unexpected charges', 'Damage / safety'].map(r => (
+                      <Chip key={r} label={r} active={disputeReason === r} onPress={() => setDisputeReason(r)} />
+                    ))}
+                  </Row>
+                  {disputeSent ? (
+                    <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 12.5 }}>
+                      ✓ Case logged for admin review with job, quote & chat records attached.
+                    </Text>
+                  ) : (
+                    <Btn title="Submit dispute to support" kind="danger" small onPress={() => setDisputeSent(true)} />
+                  )}
+                </View>
+              )}
+            </>
+          )}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/* ============================================================
+   4. REVIEW SCREEN
+   ============================================================ */
+
+export function Review({ nav }: { nav: Nav }) {
+  const [r, setR] = useState(5);
+  const [tags, setTags] = useState<string[]>(['On time', 'Neat work']);
+  const [text, setText] = useState('Neat work, arrived on time and cleaned up afterward.');
+  const labels = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent!'];
+  const allTags = ['On time', 'Neat work', 'Fair price', 'Polite', 'Great communication'];
+  const toggleTag = (t: string) => setTags(prev => (prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]));
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CurvedHero title="Rate Your Artisan" subtitle="Fix damaged kitchen cabinet" onBack={nav.pop} bottomPad={18} />
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 24, padding: 20, alignItems: 'center', ...shadow }}>
+          <Avatar initials="AO" size={76} />
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 19, marginTop: 10 }}>Adebayo Ogunleye</Text>
+          <Muted>How was your experience?</Muted>
+
+          <Row style={{ marginTop: 16 }}>
+            {[1, 2, 3, 4, 5].map(i => (
+              <TouchableOpacity key={i} onPress={() => setR(i)} style={{ paddingHorizontal: 4 }}>
+                <Text style={{ fontSize: 40, color: i <= r ? colors.warn : '#E2E8F0' }}>★</Text>
+              </TouchableOpacity>
+            ))}
+          </Row>
+          <Badge text={labels[r]} color={r >= 4 ? colors.greenDark : colors.warn} />
+
+          <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 18, marginBottom: 8 }}>What stood out?</Text>
+          <Row style={{ flexWrap: 'wrap', alignSelf: 'stretch' }}>
+            {allTags.map(t => (
+              <View key={t} style={{ marginBottom: 8 }}>
+                <Chip label={t} active={tags.includes(t)} onPress={() => toggleTag(t)} />
+              </View>
+            ))}
+          </Row>
+
+          <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 10, marginBottom: 6 }}>Written feedback (optional)</Text>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            multiline
+            style={{
+              alignSelf: 'stretch',
+              borderWidth: 1.5,
+              borderColor: colors.border,
+              borderRadius: 14,
+              padding: 12,
+              minHeight: 84,
+              color: colors.navy,
+              marginBottom: 18,
+            }}
+          />
+
+          <Btn title="Submit verified review" style={{ alignSelf: 'stretch' }} onPress={() => nav.reset('customerTabs')} />
+          <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 11.5 }}>Only customers on completed jobs can leave a review.</Muted>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/* ============================================================
+   5. MESSAGES INBOX & INTERACTIVE CHAT
+   ============================================================ */
+
+export function Messages({ nav }: { nav: Nav }) {
+  const [filter, setFilter] = useState<'All' | 'Active jobs' | 'Quotes'>('All');
+  const [search, setSearch] = useState('');
+
+  const threads = [
+    {
+      id: 'm1',
+      who: 'Adebayo Ogunleye',
+      init: 'AO',
+      job: 'Kitchen cabinet',
+      kind: 'Active jobs',
+      preview: 'Okay. I can bring replacement board tomorrow morning.',
+      time: '10:24 AM',
+      unread: 1,
+      online: true,
+    },
+    {
+      id: 'm2',
+      who: 'Ibrahim Lawal',
+      init: 'IL',
+      job: 'AC servicing',
+      kind: 'Quotes',
+      preview: 'Inspection is needed before I can confirm the final price.',
+      time: 'Yesterday',
+      unread: 0,
+      online: true,
+    },
+    {
+      id: 'm3',
+      who: 'Chukwuemeka Obi',
+      init: 'CO',
+      job: 'Socket & wiring',
+      kind: 'Active jobs',
+      preview: 'Thank you for the 5-star review! Reach out anytime.',
+      time: '28 Nov',
+      unread: 0,
+      online: false,
+    },
+  ];
+
+  const list = threads.filter(
+    t =>
+      (filter === 'All' || t.kind === filter) &&
+      (!search.trim() || t.who.toLowerCase().includes(search.toLowerCase()) || t.job.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CurvedHero
+        title="Messages"
+        subtitle="Job-linked conversations"
+        bottomPad={16}
+        right={
+          <View style={{ backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 }}>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 11.5 }}>1 unread</Text>
+          </View>
+        }
+      >
+        <Row style={{ backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 3, marginTop: 14 }}>
+          <Text style={{ marginRight: 8 }}>🔍</Text>
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search conversations or jobs…"
+            placeholderTextColor="#9CA3AF"
+            style={{ flex: 1, paddingVertical: 10, color: colors.navy, outlineStyle: 'none' } as any}
+          />
+        </Row>
+      </CurvedHero>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 6 }}>
+          {(['All', 'Active jobs', 'Quotes'] as const).map(f => (
+            <Chip key={f} label={f} active={filter === f} onPress={() => setFilter(f)} />
+          ))}
+        </ScrollView>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 10 }}>
+          {list.map(t => (
+            <TouchableOpacity
+              key={t.id}
+              activeOpacity={0.9}
+              onPress={() => nav.push('chat', { who: t.who })}
+              style={{ backgroundColor: '#fff', borderRadius: 20, padding: 14, marginBottom: 12, ...shadow }}
+            >
+              <Row style={{ alignItems: 'flex-start' }}>
+                <View>
+                  <Avatar initials={t.init} size={50} />
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: 1,
+                      bottom: 1,
+                      width: 13,
+                      height: 13,
+                      borderRadius: 7,
+                      backgroundColor: t.online ? colors.green : '#CBD5E1',
+                      borderWidth: 2,
+                      borderColor: '#fff',
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Row style={{ justifyContent: 'space-between' }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{t.who}</Text>
+                    <Text style={{ color: t.unread ? colors.green : colors.muted, fontSize: 11.5, fontWeight: t.unread ? '800' : '500' }}>{t.time}</Text>
+                  </Row>
+                  <View style={{ marginTop: 3, marginBottom: 4 }}>
+                    <Badge text={t.job} color={colors.blue} />
+                  </View>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ flex: 1, color: t.unread ? colors.navy : colors.muted, fontWeight: t.unread ? '700' : '400', fontSize: 13, marginRight: 8 }} numberOfLines={1}>
+                      {t.preview}
+                    </Text>
+                    {t.unread > 0 && (
+                      <View style={{ minWidth: 22, height: 22, borderRadius: 11, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+                        <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{t.unread}</Text>
+                      </View>
+                    )}
+                  </Row>
+                </View>
+              </Row>
+            </TouchableOpacity>
+          ))}
+
+          <View style={{ backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12, marginTop: 4 }}>
+            <Text style={{ color: colors.navy, fontSize: 12 }}>
+              🛡️ Keep conversations and scope agreements inside handygo for dispute protection.
+            </Text>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+export function Chat({ nav, who = 'Adebayo Ogunleye' }: { nav: Nav; who?: string }) {
+  const initials = who.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  const [draft, setDraft] = useState('');
+  const [msgs, setMsgs] = useState<{ from: 'them' | 'me' | 'sys'; text: string; time?: string }[]>([
+    { from: 'them', text: 'Hello! I saw your photos. Is the cabinet base board swollen from water?', time: '10:12 AM' },
+    { from: 'me', text: 'Yes, from a leaking pipe underneath that has now been fixed.', time: '10:15 AM' },
+    { from: 'them', text: 'Okay. I can bring a replacement marine board tomorrow morning.', time: '10:24 AM' },
+    { from: 'sys', text: 'Quote selected (₦45,000) · Tomorrow, 10:00 AM' },
+  ]);
+
+  const send = (textOverride?: string) => {
+    const body = (textOverride ?? draft).trim();
+    if (!body) return;
+    setMsgs(prev => [...prev, { from: 'me', text: body, time: 'Just now' }]);
+    if (!textOverride) setDraft('');
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      {/* Navy chat header */}
+      <View style={{ backgroundColor: colors.navy, paddingHorizontal: 16, paddingVertical: 14, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 }}>
+        <Row>
+          <TouchableOpacity
+            onPress={nav.pop}
+            style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', marginRight: 10 }}
+          >
+            <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800' }}>←</Text>
+          </TouchableOpacity>
+          <View>
+            <Avatar initials={initials} size={38} />
+            <View style={{ position: 'absolute', right: 0, bottom: 0, width: 11, height: 11, borderRadius: 6, backgroundColor: colors.green, borderWidth: 2, borderColor: colors.navy }} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15.5 }} numberOfLines={1}>{who}</Text>
+            <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '600' }}>● Online</Text>
+          </View>
+          <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6 }}>
+            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>₦45,000</Text>
+          </View>
+        </Row>
+        {/* Pinned job context */}
+        <View style={{ marginTop: 10, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
+          <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '600' }}>🧰 Job: Fix damaged kitchen cabinet · Bodija</Text>
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
+        {msgs.map((m, i) =>
+          m.from === 'sys' ? (
+            <View key={i} style={{ alignSelf: 'center', backgroundColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5, marginVertical: 10 }}>
+              <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700', textAlign: 'center' }}>{m.text}</Text>
+            </View>
+          ) : (
+            <View
+              key={i}
+              style={{
+                alignSelf: m.from === 'me' ? 'flex-end' : 'flex-start',
+                maxWidth: '80%',
+                backgroundColor: m.from === 'me' ? colors.navy : '#fff',
+                borderRadius: 18,
+                borderBottomRightRadius: m.from === 'me' ? 4 : 18,
+                borderBottomLeftRadius: m.from === 'them' ? 4 : 18,
+                paddingHorizontal: 13,
+                paddingVertical: 10,
+                marginBottom: 8,
+                ...(m.from === 'them' ? shadow : {}),
+              }}
+            >
+              <Text style={{ color: m.from === 'me' ? '#fff' : colors.navy, fontSize: 13.5, lineHeight: 19 }}>{m.text}</Text>
+              {m.time && (
+                <Text style={{ color: m.from === 'me' ? '#94A3B8' : '#9CA3AF', fontSize: 10, marginTop: 4, textAlign: 'right' }}>
+                  {m.time}{m.from === 'me' ? ' ✓✓' : ''}
+                </Text>
+              )}
+            </View>
+          )
+        )}
+      </ScrollView>
+
+      {/* Quick replies */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 42 }} contentContainerStyle={{ paddingHorizontal: 14, alignItems: 'center' }}>
+        {['See you at 10 AM!', 'Does this include hinges?', 'Please share a photo'].map(qr => (
+          <TouchableOpacity
+            key={qr}
+            onPress={() => send(qr)}
+            style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 6, marginRight: 8 }}
+          >
+            <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>{qr}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+
+      {/* Working message composer */}
+      <Row style={{ padding: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: colors.border }}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={() => send()}
+          placeholder="Type a message…"
+          placeholderTextColor="#9CA3AF"
+          style={{
+            flex: 1,
+            backgroundColor: '#F1F5F9',
+            borderRadius: 22,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            color: colors.navy,
+            marginRight: 8,
+            outlineStyle: 'none',
+          } as any}
+        />
+        <TouchableOpacity
+          onPress={() => send()}
+          style={{ backgroundColor: colors.green, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Send</Text>
+        </TouchableOpacity>
+      </Row>
+    </View>
+  );
+}

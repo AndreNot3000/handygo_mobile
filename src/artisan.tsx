@@ -1,0 +1,486 @@
+import React, { useState } from 'react';
+import { ScrollView, View, Text, Switch, TouchableOpacity, TextInput } from 'react-native';
+import { Nav } from './nav';
+import { colors, radius } from './theme';
+import { requests, naira } from './data';
+import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
+import { ArtisanRequestCard } from './jobs';
+
+const shadow: any = {
+  shadowColor: '#0B1A57',
+  shadowOpacity: 0.08,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 5 },
+  elevation: 3,
+  boxShadow: '0 6px 18px rgba(11,26,87,0.08)',
+};
+
+const ArtisanHero = ({
+  title,
+  subtitle,
+  onBack,
+  right,
+  bottomPad = 56,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  right?: React.ReactNode;
+  bottomPad?: number;
+  children?: React.ReactNode;
+}) => (
+  <View
+    style={{
+      backgroundColor: colors.navy,
+      paddingTop: 18,
+      paddingHorizontal: 20,
+      paddingBottom: bottomPad,
+      borderBottomLeftRadius: 32,
+      borderBottomRightRadius: 32,
+      overflow: 'hidden',
+    }}
+  >
+    <View style={{ position: 'absolute', right: -45, top: -45, width: 185, height: 185, borderRadius: 93, backgroundColor: colors.blue, opacity: 0.32 }} />
+    <View style={{ position: 'absolute', left: -55, bottom: -65, width: 165, height: 165, borderRadius: 83, backgroundColor: colors.green, opacity: 0.22 }} />
+    <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <Row style={{ flex: 1 }}>
+        {onBack && (
+          <TouchableOpacity
+            onPress={onBack}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: 'rgba(255,255,255,0.14)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginRight: 12,
+            }}
+          >
+            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800' }}>←</Text>
+          </TouchableOpacity>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: '#fff', fontSize: 22, fontWeight: '800' }}>{title}</Text>
+          {subtitle && <Text style={{ color: '#A5B4FC', fontSize: 12.5, marginTop: 2 }}>{subtitle}</Text>}
+        </View>
+      </Row>
+      {right}
+    </Row>
+    {children}
+  </View>
+);
+
+export function ArtisanHome({ nav }: { nav: Nav }) {
+  const [on, setOn] = useState(true);
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ArtisanHero
+        title="Adebayo 👋"
+        subtitle="Carpentry · Bodija & 3 nearby areas"
+        bottomPad={16}
+        right={
+          <Row>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: 'rgba(255,255,255,0.14)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 10,
+              }}
+            >
+              <Text style={{ fontSize: 18 }}>🔔</Text>
+              <View style={{ position: 'absolute', top: 8, right: 9, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green, borderWidth: 1.5, borderColor: colors.navy }} />
+            </View>
+            <Avatar initials="AO" size={40} />
+          </Row>
+        }
+      >
+        <Row style={{ marginTop: 12 }}>
+          <View style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.55)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginRight: 8 }}>
+            <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '800' }}>✓ ID verified</Text>
+          </View>
+          <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5 }}>
+            <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>★ 4.8 (42 reviews)</Text>
+          </View>
+        </Row>
+      </ArtisanHero>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 28 }}>
+        {/* Availability card */}
+        <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, padding: 15, ...shadow }}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Row style={{ flex: 1 }}>
+              <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: on ? '#DCFCE7' : '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                <Text style={{ fontSize: 20 }}>{on ? '🟢' : '⏸️'}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>
+                  {on ? "You're open for jobs" : "Availability paused"}
+                </Text>
+                <Text style={{ color: colors.muted, fontSize: 12, marginTop: 1 }}>
+                  {on ? 'Receiving matching Ibadan requests' : 'Paused — hidden from new searches'}
+                </Text>
+              </View>
+            </Row>
+            <Switch value={on} onValueChange={setOn} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
+          </Row>
+        </View>
+
+        {/* 3-col metrics */}
+        <Row style={{ marginTop: 14, marginHorizontal: 20 }}>
+          {[
+            ['3', 'New leads', colors.green],
+            ['2', 'Quotes sent', colors.blue],
+            ['1', 'Active job', colors.purple],
+          ].map(([v, l, c], i) => (
+            <View
+              key={l}
+              style={{
+                flex: 1,
+                backgroundColor: '#fff',
+                borderRadius: 18,
+                paddingVertical: 14,
+                alignItems: 'center',
+                marginLeft: i ? 8 : 0,
+                ...shadow,
+              }}
+            >
+              <Text style={{ color: c, fontSize: 22, fontWeight: '800' }}>{v}</Text>
+              <Text style={{ color: colors.muted, fontSize: 11.5, fontWeight: '600', marginTop: 2 }}>{l}</Text>
+            </View>
+          ))}
+        </Row>
+
+        {/* Monthly earnings card */}
+        <View
+          style={{
+            marginHorizontal: 20,
+            marginTop: 16,
+            borderRadius: 22,
+            backgroundColor: colors.navy,
+            padding: 18,
+            overflow: 'hidden',
+            ...shadow,
+          }}
+        >
+          <View style={{ position: 'absolute', right: -30, top: -30, width: 130, height: 130, borderRadius: 65, backgroundColor: colors.green, opacity: 0.2 }} />
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Text style={{ color: '#A5B4FC', fontSize: 12.5, fontWeight: '700' }}>THIS MONTH'S EARNINGS</Text>
+            <View style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Text style={{ color: '#86EFAC', fontWeight: '800', fontSize: 11 }}>+18% vs Nov</Text>
+            </View>
+          </Row>
+          <Text style={{ color: '#fff', fontSize: 30, fontWeight: '800', marginTop: 6 }}>{naira(162000)}</Text>
+          <Row style={{ justifyContent: 'space-between', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.12)' }}>
+            <View>
+              <Text style={{ color: '#94A3B8', fontSize: 11 }}>Pending payout</Text>
+              <Text style={{ color: '#86EFAC', fontWeight: '800', fontSize: 14, marginTop: 2 }}>{naira(40500)}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={{ color: '#94A3B8', fontSize: 11 }}>Completed jobs</Text>
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14, marginTop: 2 }}>6 this month</Text>
+            </View>
+          </Row>
+        </View>
+
+        {/* Today's schedule mini banner */}
+        <View style={{ marginHorizontal: 20, marginTop: 16, backgroundColor: '#EEF2FF', borderRadius: 18, padding: 14 }}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11.5 }}>TODAY · 10:00 AM</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 2 }}>Fix damaged kitchen cabinet</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>Tola Kareem · 12 Bodija Estate Rd</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => nav.push('chat', { who: 'Tola Kareem' })}
+              style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
+            </TouchableOpacity>
+          </Row>
+        </View>
+
+        {/* New matching requests */}
+        <Row style={{ justifyContent: 'space-between', paddingHorizontal: 20, marginTop: 22, marginBottom: 12 }}>
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: '800' }}>New requests near you</Text>
+          <Badge text={`${requests.length} matching`} color={colors.green} />
+        </Row>
+        <View style={{ paddingHorizontal: 20 }}>
+          {requests.map((r, i) => (
+            <ArtisanRequestCard key={r.id} r={{ ...r, urgent: i === 0, photos: i === 0 ? 2 : 1, posted: `${i * 2 + 1}h ago` }} nav={nav} />
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+export function QuoteForm({ nav }: { nav: Nav }) {
+  const [labour, setLabour] = useState('25000');
+  const [materials, setMaterials] = useState('20000');
+  const [scope, setScope] = useState('Re-hang 2 doors, replace water-damaged base board, sand and varnish.');
+  const [exclusions, setExclusions] = useState('New cabinet handles');
+  const [inspect, setInspect] = useState(false);
+  const [inspectFee, setInspectFee] = useState('3000');
+  const [duration, setDuration] = useState('2 days');
+  const [start, setStart] = useState('Tomorrow, 10:00');
+  const [validity, setValidity] = useState('48 hours');
+
+  const lNum = parseInt(labour.replace(/\D/g, ''), 10) || 0;
+  const mNum = parseInt(materials.replace(/\D/g, ''), 10) || 0;
+  const total = lNum + mNum;
+  const commission = Math.round(total * 0.1);
+  const net = total - commission;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ArtisanHero
+        title="Submit Quotation"
+        subtitle="Fix damaged kitchen cabinet · Bodija"
+        onBack={nav.pop}
+        bottomPad={18}
+      />
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        {/* Pricing card */}
+        <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+          <Row style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>Price breakdown</Text>
+            <Badge text="v1 Draft" color={colors.blue} />
+          </Row>
+
+          <Row style={{ marginBottom: 12 }}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Labour (₦)</Text>
+              <TextInput
+                value={labour}
+                onChangeText={setLabour}
+                keyboardType="number-pad"
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontWeight: '800', fontSize: 15 }}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Materials (₦)</Text>
+              <TextInput
+                value={materials}
+                onChangeText={setMaterials}
+                keyboardType="number-pad"
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontWeight: '800', fontSize: 15 }}
+              />
+            </View>
+          </Row>
+
+          {/* Live commission breakdown */}
+          <View style={{ backgroundColor: '#F0FDF4', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#BBF7D0' }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13 }}>Customer total</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>{naira(total)}</Text>
+            </Row>
+            <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>Handygo commission (10%)</Text>
+              <Text style={{ color: colors.muted, fontWeight: '700', fontSize: 12 }}>−{naira(commission)}</Text>
+            </Row>
+            <View style={{ height: 1, backgroundColor: '#BBF7D0', marginVertical: 8 }} />
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 13 }}>Estimated payout</Text>
+              <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 17 }}>{naira(net)}</Text>
+            </Row>
+          </View>
+        </View>
+
+        {/* Scope & conditions */}
+        <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 12 }}>Scope & exclusions</Text>
+
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>What's included</Text>
+          <TextInput
+            value={scope}
+            onChangeText={setScope}
+            multiline
+            style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, minHeight: 74, color: colors.navy, fontSize: 13.5, marginBottom: 12 }}
+          />
+
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Exclusions / assumptions</Text>
+          <TextInput
+            value={exclusions}
+            onChangeText={setExclusions}
+            style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontSize: 13.5, marginBottom: 14 }}
+          />
+
+          <Row style={{ justifyContent: 'space-between', backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12 }}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13.5 }}>On-site inspection needed?</Text>
+              <Text style={{ color: colors.muted, fontSize: 11.5 }}>Inspect before confirming final price</Text>
+            </View>
+            <Switch value={inspect} onValueChange={setInspect} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
+          </Row>
+          {inspect && (
+            <View style={{ marginTop: 10 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Inspection fee (₦, optional)</Text>
+              <TextInput
+                value={inspectFee}
+                onChangeText={setInspectFee}
+                keyboardType="number-pad"
+                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 10, color: colors.navy, fontWeight: '700' }}
+              />
+            </View>
+          )}
+        </View>
+
+        {/* Schedule & validity */}
+        <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 10 }}>Schedule & validity</Text>
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.muted, marginBottom: 6 }}>Estimated duration</Text>
+          <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+            {['Same day', '1 day', '2 days', '3–5 days'].map(d => (
+              <Chip key={d} label={d} active={duration === d} onPress={() => setDuration(d)} />
+            ))}
+          </Row>
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.muted, marginBottom: 6 }}>Earliest start</Text>
+          <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+            {['Tomorrow, 10:00', 'Thu, 09:00', 'Fri, 14:00'].map(s => (
+              <Chip key={s} label={s} active={start === s} onPress={() => setStart(s)} />
+            ))}
+          </Row>
+          <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.muted, marginBottom: 6 }}>Quote valid for</Text>
+          <Row>
+            {['24 hours', '48 hours', '5 days'].map(v => (
+              <Chip key={v} label={v} active={validity === v} onPress={() => setValidity(v)} />
+            ))}
+          </Row>
+        </View>
+
+        <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
+          <Btn title={`Send quotation · ${naira(total)}`} onPress={() => nav.reset('artisanTabs')} />
+          <Muted style={{ textAlign: 'center', marginTop: 8 }}>You can revise your quote anytime before the customer accepts it.</Muted>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+export function Earnings() {
+  const [period, setPeriod] = useState<'This month' | 'Last 3 months' | 'All time'>('This month');
+  const chartData = {
+    'This month': { total: 162000, title: 'Weekly net earnings', bars: [{ label: 'W1', val: 32000, pct: 55 }, { label: 'W2', val: 48000, pct: 80 }, { label: 'W3', val: 28000, pct: 48 }, { label: 'W4', val: 54000, pct: 95 }] },
+    'Last 3 months': { total: 428000, title: 'Monthly net earnings', bars: [{ label: 'Sep', val: 112000, pct: 64 }, { label: 'Oct', val: 154000, pct: 86 }, { label: 'Nov', val: 162000, pct: 95 }] },
+    'All time': { total: 607500, title: 'Quarterly net earnings', bars: [{ label: 'Q1', val: 95000, pct: 42 }, { label: 'Q2', val: 142000, pct: 62 }, { label: 'Q3', val: 185000, pct: 82 }, { label: 'Q4', val: 185500, pct: 95 }] },
+  }[period];
+  const bars = chartData.bars;
+  const tx = [
+    { id: 't1', title: 'Wardrobe sliding track repair', date: '26 Nov · Ngozi E.', gross: 50000, status: 'PAID' },
+    { id: 't2', title: 'Fix damaged kitchen cabinet', date: 'In progress · Tola K.', gross: 45000, status: 'PENDING' },
+    { id: 't3', title: 'Floating shelf installation', date: '19 Nov · Yemi B.', gross: 28000, status: 'PAID' },
+    { id: 't4', title: 'Door lock replacement', date: '10 Nov · Kehinde O.', gross: 12000, status: 'PAID' },
+  ];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ArtisanHero
+        title="Earnings"
+        subtitle="Clear breakdown of jobs, fees & payouts"
+        bottomPad={18}
+        right={
+          <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 }}>
+            <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>10% fee</Text>
+          </View>
+        }
+      />
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 28 }}>
+        {/* Balance card */}
+        <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 22, padding: 18, ...shadow }}>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <View>
+              <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>AVAILABLE TO WITHDRAW</Text>
+              <Text style={{ color: colors.navy, fontSize: 32, fontWeight: '800', marginTop: 4 }}>{naira(121500)}</Text>
+            </View>
+            <View style={{ backgroundColor: '#DCFCE7', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9 }}>
+              <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 12 }}>Withdraw</Text>
+              <Text style={{ color: colors.muted, fontSize: 9.5, textAlign: 'center' }}>Soon</Text>
+            </View>
+          </Row>
+
+          <Row style={{ marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+            {[
+              ['Pending', naira(40500), colors.warn],
+              ['Processing', naira(0), colors.blue],
+              ['Total paid', naira(486000), colors.greenDark],
+            ].map(([l, v, c], i) => (
+              <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
+                <Text style={{ color: colors.muted, fontSize: 11 }}>{l}</Text>
+                <Text style={{ color: c, fontWeight: '800', fontSize: 14.5, marginTop: 3 }}>{v}</Text>
+              </View>
+            ))}
+          </Row>
+        </View>
+
+        {/* Period chips */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16 }}>
+          {(['This month', 'Last 3 months', 'All time'] as const).map(p => (
+            <Chip key={p} label={p} active={period === p} onPress={() => setPeriod(p)} />
+          ))}
+        </ScrollView>
+
+        {/* Weekly earnings mini chart */}
+        <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+          <Row style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+            <View>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{chartData.title}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>After 10% platform commission</Text>
+            </View>
+            <Text style={{ color: colors.green, fontWeight: '800', fontSize: 15 }}>{naira(chartData.total)}</Text>
+          </Row>
+          <Row style={{ height: 110, alignItems: 'flex-end', justifyContent: 'space-between', paddingHorizontal: 8 }}>
+            {bars.map((b, idx) => (
+              <View key={b.label} style={{ flex: 1, alignItems: 'center' }}>
+                <Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700', marginBottom: 4 }}>₦{Math.round(b.val / 1000)}k</Text>
+                <View style={{ width: 32, height: (b.pct / 100) * 74, borderRadius: 10, backgroundColor: idx === bars.length - 1 ? colors.green : '#DBEAFE' }} />
+                <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>{b.label}</Text>
+              </View>
+            ))}
+          </Row>
+        </View>
+
+        {/* Ledger */}
+        <Row style={{ justifyContent: 'space-between', paddingHorizontal: 20, marginTop: 20, marginBottom: 10 }}>
+          <Text style={{ color: colors.navy, fontSize: 17, fontWeight: '800' }}>Recent ledger</Text>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>4 entries</Text>
+        </Row>
+
+        <View style={{ paddingHorizontal: 20 }}>
+          {tx.map(item => {
+            const fee = Math.round(item.gross * 0.1);
+            const net = item.gross - fee;
+            const paid = item.status === 'PAID';
+            return (
+              <View key={item.id} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 15, marginBottom: 12, ...shadow }}>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14.5 }}>{item.title}</Text>
+                    <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>{item.date}</Text>
+                  </View>
+                  <Badge text={item.status} color={paid ? colors.greenDark : colors.warn} />
+                </Row>
+                <Row style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>Gross {naira(item.gross)} · Fee −{naira(fee)}</Text>
+                  <Text style={{ color: paid ? colors.greenDark : colors.navy, fontWeight: '800', fontSize: 15 }}>+{naira(net)}</Text>
+                </Row>
+              </View>
+            );
+          })}
+          <View style={{ backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12, marginTop: 4 }}>
+            <Text style={{ color: colors.navy, fontSize: 12 }}>
+              ℹ️ Demo figures shown. Live payouts and bank reconciliation will connect when the payment provider is configured.
+            </Text>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

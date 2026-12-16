@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Handygo",
+    "slug": "handygo",
+    "scheme": "handygo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.handygo.app"
+    },
+    "android": {
+      "package": "com.handygo.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1A57",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "name": "Handygo — Find. Book. Get It Done"
+    }
+  }
+}
