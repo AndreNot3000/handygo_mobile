@@ -312,12 +312,15 @@ export function Explore({ nav, cat }: { nav: Nav; cat?: string }) {
   const [areas, setAreas] = useState<ApiServiceArea[]>([]);
   const [activeCat, setActiveCat] = useState<string | undefined>(cat || undefined);
   const [radiusIdx, setRadiusIdx] = useState(1); // default 10 km
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
   const [phase, setPhase] = useState<'idle' | 'scanning' | 'results'>('idle');
   const [found, setFound] = useState<ApiDiscoveredArtisan[]>([]);
   const [total, setTotal] = useState(0);
   const [scanError, setScanError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'Nearest' | 'Top rated' | 'Most jobs'>('Nearest');
   const timers = useRef<any[]>([]);
+  const debounceTimer = useRef<any>(null);
   const scanSeq = useRef(0);
   const fade = useRef(new Animated.Value(0)).current;
 
@@ -327,7 +330,7 @@ export function Explore({ nav, cat }: { nav: Nav; cat?: string }) {
       a => a.name.toLowerCase() === (session.preferredAreaName || 'bodija').toLowerCase(),
     ) ||
     areas[0];
-  const scanCoords = {
+  const scanCoords = gpsCoords ?? {
     lat: currentArea?.lat ?? DEFAULT_COORDS.lat,
     lng: currentArea?.lng ?? DEFAULT_COORDS.lng,
   };
@@ -343,8 +346,51 @@ export function Explore({ nav, cat }: { nav: Nav; cat?: string }) {
     });
     return () => {
       timers.current.forEach(clearTimeout);
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
     };
   }, []);
+
+  // Debounced live search (500ms) when user types 3+ characters
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    const trimmed = q.trim();
+    if (trimmed.length < 3) return;
+    debounceTimer.current = setTimeout(() => {
+      scan({ q: trimmed });
+    }, 500);
+    return () => {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    };
+  }, [q]);
+
+  const requestGpsLocation = () => {
+    setGpsNotice(null);
+    if (gpsCoords) {
+      setGpsCoords(null);
+      setGpsNotice(`Switched back to ${currentArea?.name || 'Bodija'} area centre.`);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsNotice(`GPS unavailable on this device — using ${currentArea?.name || 'Bodija'}.`);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const nextCoords = {
+          lat: Number(pos.coords.latitude.toFixed(5)),
+          lng: Number(pos.coords.longitude.toFixed(5)),
+        };
+        setGpsCoords(nextCoords);
+        setGpsNotice('Using your live GPS coordinates.');
+      },
+      () => {
+        setGpsNotice(
+          `Location permission denied — falling back to ${currentArea?.name || 'Bodija'} area centre.`,
+        );
+      },
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 },
+    );
+  };
 
   const sortToApi = (f: typeof filter) =>
     f === 'Top rated' ? 'rating' : f === 'Most jobs' ? 'jobs' : 'distance';
@@ -483,24 +529,47 @@ export function Explore({ nav, cat }: { nav: Nav; cat?: string }) {
                 Find artisans
               </Text>
               <Text style={{ color: '#A5B4FC', fontSize: 12 }}>
-                📍 Scanning around {currentArea?.name || session.preferredAreaName || 'Bodija'}, Ibadan
+                {gpsCoords
+                  ? '🎯 Scanning around your live GPS'
+                  : `📍 Scanning around ${currentArea?.name || session.preferredAreaName || 'Bodija'}, Ibadan`}
               </Text>
             </View>
           </Row>
-          <TouchableOpacity
-            onPress={cycleRadius}
-            style={{
-              backgroundColor: 'rgba(255,255,255,0.14)',
-              borderRadius: 14,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-            }}
-          >
-            <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
-              {activeRadius.label} ▾
-            </Text>
-          </TouchableOpacity>
+          <Row>
+            <TouchableOpacity
+              onPress={requestGpsLocation}
+              style={{
+                backgroundColor: gpsCoords ? 'rgba(29,185,84,0.28)' : 'rgba(255,255,255,0.14)',
+                borderRadius: 14,
+                paddingHorizontal: 9,
+                paddingVertical: 6,
+                marginRight: 6,
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>
+                {gpsCoords ? '🎯 GPS on' : '🎯 GPS'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={cycleRadius}
+              style={{
+                backgroundColor: 'rgba(255,255,255,0.14)',
+                borderRadius: 14,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                {activeRadius.label} ▾
+              </Text>
+            </TouchableOpacity>
+          </Row>
         </Row>
+        {gpsNotice && (
+          <Text style={{ color: '#CBD5E1', fontSize: 11, marginBottom: 8 }}>
+            {gpsNotice}
+          </Text>
+        )}
         <Row
           style={{
             backgroundColor: '#fff',

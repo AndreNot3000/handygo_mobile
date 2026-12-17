@@ -637,6 +637,9 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
         {errorMsg && (
           <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 16, padding: 14 }}>
             <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>⚠ {errorMsg}</Text>
+            <TouchableOpacity onPress={() => loadAll(sort)} style={{ marginTop: 8 }}>
+              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>↻ Retry</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -810,9 +813,16 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
   }
 
   const isUrgent = req.urgency === 'URGENT';
+  const snapshotLabels = new Map(
+    (req.categoryQuestionSnapshot ?? []).map(q => [q.fieldKey, q.label]),
+  );
   const answerEntries =
     req.categoryAnswers && typeof req.categoryAnswers === 'object'
-      ? Object.entries(req.categoryAnswers)
+      ? Object.entries(req.categoryAnswers).map(([k, v]) => ({
+          key: k,
+          label: snapshotLabels.get(k) || k,
+          value: v,
+        }))
       : [];
 
   return (
@@ -850,10 +860,10 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
               <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12.5, marginBottom: 6 }}>
                 Job specifications
               </Text>
-              {answerEntries.map(([k, v]) => (
-                <Text key={k} style={{ color: colors.muted, fontSize: 12.5, marginBottom: 3 }}>
-                  • <Text style={{ fontWeight: '700', color: colors.navy }}>{k}:</Text>{' '}
-                  {typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v)}
+              {answerEntries.map(entry => (
+                <Text key={entry.key} style={{ color: colors.muted, fontSize: 12.5, marginBottom: 3 }}>
+                  • <Text style={{ fontWeight: '700', color: colors.navy }}>{entry.label}:</Text>{' '}
+                  {typeof entry.value === 'boolean' ? (entry.value ? 'Yes' : 'No') : String(entry.value)}
                 </Text>
               ))}
             </View>

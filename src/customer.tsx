@@ -16,6 +16,7 @@ import {
 } from './api/discovery';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import { ApiCategory, ApiServiceArea, taxonomyApi } from './api/profiles';
+import { storage } from './api/storage';
 import { session } from './auth';
 import { Nav } from './nav';
 import { colors } from './theme';
@@ -383,6 +384,12 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
    2. POST A JOB (4-STEP WIZARD)
    ============================================================ */
 
+const getPostJobDraftKey = () =>
+  `handygo_postjob_draft_${session.id || 'default'}`;
+
+const makeIdempotencyKey = () =>
+  `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+
 export function PostJob({
   nav,
   params,
@@ -394,6 +401,9 @@ export function PostJob({
   const [allCats, setAllCats] = useState<ApiCategory[]>([]);
   const [allAreas, setAllAreas] = useState<ApiServiceArea[]>([]);
   const [loadingTax, setLoadingTax] = useState(true);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => makeIdempotencyKey());
   const [catId, setCatId] = useState<string>(params?.categoryId || '');
   const [areaId, setAreaId] = useState<string>(session.preferredAreaId || '');
   const [title, setTitle] = useState('');
@@ -411,32 +421,89 @@ export function PostJob({
 
   useEffect(() => {
     let alive = true;
+    const draftKey = getPostJobDraftKey();
     Promise.all([
       taxonomyApi.getCategories(),
       taxonomyApi.getServiceAreas('Ibadan'),
+      params?.targetArtisanId ? Promise.resolve(null) : storage.getItem(draftKey),
     ])
-      .then(([cats, areas]) => {
+      .then(([cats, areas, rawDraft]) => {
         if (!alive) return;
         setAllCats(cats);
         setAllAreas(areas);
-        if (!params?.categoryId && cats.length > 0) {
-          setCatId(cats[0].id);
+        const validCatSet = new Set(cats.map(c => c.id));
+        const validAreaSet = new Set(areas.map(a => a.id));
+
+        let restored = false;
+        if (rawDraft) {
+          try {
+            const parsed = JSON.parse(rawDraft);
+            if (typeof parsed.step === 'number' && parsed.step >= 0 && parsed.step <= 3) {
+              setStep(parsed.step);
+            }
+            if (parsed.catId && validCatSet.has(parsed.catId)) setCatId(parsed.catId);
+            if (parsed.areaId && validAreaSet.has(parsed.areaId)) setAreaId(parsed.areaId);
+            if (typeof parsed.title === 'string') setTitle(parsed.title);
+            if (typeof parsed.desc === 'string') setDesc(parsed.desc);
+            if (parsed.answers && typeof parsed.answers === 'object') setAnswers(parsed.answers);
+            if (typeof parsed.address === 'string') setAddress(parsed.address);
+            if (['URGENT', 'SOON', 'FLEXIBLE'].includes(parsed.urgency)) setUrgency(parsed.urgency);
+            if (Array.isArray(parsed.photos)) setPhotos(parsed.photos);
+            if (typeof parsed.idempotencyKey === 'string' && parsed.idempotencyKey.length >= 8) {
+              setIdempotencyKey(parsed.idempotencyKey);
+            }
+            restored = true;
+            setDraftRestored(true);
+          } catch {
+            // ignore corrupt draft
+          }
         }
-        if (!session.preferredAreaId && areas.length > 0) {
-          const bodija = areas.find(a => a.slug === 'bodija') ?? areas[0];
-          setAreaId(bodija.id);
+
+        if (!restored) {
+          if (!params?.categoryId && cats.length > 0) {
+            setCatId(cats[0].id);
+          }
+          if (!session.preferredAreaId && areas.length > 0) {
+            const bodija = areas.find(a => a.slug === 'bodija') ?? areas[0];
+            setAreaId(bodija.id);
+          }
         }
       })
       .catch((e: any) => {
         if (alive) setErrorMsg(e?.message || 'Could not load categories and Ibadan areas.');
       })
       .finally(() => {
-        if (alive) setLoadingTax(false);
+        if (alive) {
+          setLoadingTax(false);
+          setDraftReady(true);
+        }
       });
     return () => {
       alive = false;
     };
   }, []);
+
+  // Auto-save PostJob draft & stable idempotencyKey across reloads/restarts
+  useEffect(() => {
+    if (!draftReady || params?.targetArtisanId) return;
+    storage
+      .setItem(
+        getPostJobDraftKey(),
+        JSON.stringify({
+          step,
+          catId,
+          areaId,
+          title,
+          desc,
+          answers,
+          address,
+          urgency,
+          photos,
+          idempotencyKey,
+        }),
+      )
+      .catch(() => {});
+  }, [draftReady, step, catId, areaId, title, desc, answers, address, urgency, photos, idempotencyKey]);
 
   const handleAddJobPhoto = async () => {
     setErrorMsg(null);
@@ -497,6 +564,7 @@ export function PostJob({
       const cleanAnswers = Object.fromEntries(
         Object.entries(answers).filter(([, v]) => v !== '' && v !== undefined && v !== null),
       );
+      const isDirect = dispatch === 'direct' && Boolean(params?.targetArtisanId);
       await requestsApi.create({
         categoryId: catId,
         areaId,
@@ -504,15 +572,15 @@ export function PostJob({
         description: desc.trim(),
         urgency,
         addressLine: address.trim(),
-        ...(areaObj?.lat != null && areaObj?.lng != null
-          ? { lat: areaObj.lat, lng: areaObj.lng }
-          : {}),
-        ...(dispatch === 'direct' && params?.targetArtisanId
+        dispatchMode: isDirect ? 'DIRECT' : 'MARKETPLACE',
+        idempotencyKey,
+        ...(isDirect && params?.targetArtisanId
           ? { targetArtisanId: params.targetArtisanId }
           : {}),
         ...(Object.keys(cleanAnswers).length > 0 ? { categoryAnswers: cleanAnswers } : {}),
         ...(photos.length > 0 ? { mediaAssetIds: photos.map(p => p.id) } : {}),
       });
+      await storage.removeItem(getPostJobDraftKey()).catch(() => {});
       nav.reset('customerTabs');
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not publish job request. Please try again.');
@@ -545,6 +613,11 @@ export function PostJob({
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
         <View style={{ paddingHorizontal: 20 }}>
+          {draftRestored && (
+            <View style={{ alignSelf: 'flex-start', marginBottom: 10 }}>
+              <Badge text="✓ Draft restored" color={colors.blue} />
+            </View>
+          )}
           {errorMsg && (
             <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 14, padding: 12, marginBottom: 12 }}>
               <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: '700' }}>⚠ {errorMsg}</Text>

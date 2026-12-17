@@ -66,11 +66,21 @@ export interface ApiJobRequestMedia {
   kind: string;
 }
 
+export interface ApiQuestionSnapshot {
+  id: string;
+  fieldKey: string;
+  label: string;
+  inputType: string;
+  version: number;
+}
+
 export interface ApiCustomerRequest {
   id: string;
   title: string;
   description: string;
   categoryAnswers: Record<string, unknown> | null;
+  categoryQuestionSnapshot?: ApiQuestionSnapshot[] | null;
+  dispatchMode?: 'MARKETPLACE' | 'DIRECT';
   urgency: 'URGENT' | 'SOON' | 'FLEXIBLE';
   preferredAt: string | null;
   status: string;
@@ -95,6 +105,8 @@ export interface ApiArtisanMatchingRequest {
   title: string;
   description: string;
   categoryAnswers: Record<string, unknown> | null;
+  categoryQuestionSnapshot?: ApiQuestionSnapshot[] | null;
+  dispatchMode?: 'MARKETPLACE' | 'DIRECT';
   urgency: 'URGENT' | 'SOON' | 'FLEXIBLE';
   preferredAt: string | null;
   status: string;
@@ -184,13 +196,18 @@ export const requestsApi = {
     addressLine: string;
     lat?: number;
     lng?: number;
+    dispatchMode?: 'MARKETPLACE' | 'DIRECT';
     targetArtisanId?: string;
+    idempotencyKey?: string;
     categoryAnswers?: Record<string, unknown>;
     mediaAssetIds?: string[];
   }): Promise<ApiCustomerRequest> {
     const res = await apiRequest<{ request: ApiCustomerRequest }>('/requests', {
       method: 'POST',
       auth: true,
+      headers: data.idempotencyKey
+        ? { 'Idempotency-Key': data.idempotencyKey }
+        : undefined,
       body: JSON.stringify(data),
     });
     return res.request;
