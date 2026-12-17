@@ -1,6 +1,20 @@
-import React, { useState } from 'react';
-import { Image, ScrollView, View, Text, TouchableOpacity, TextInput } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import {
+  ApiPublicArtisan,
+  discoveryApi,
+  savedArtisansStore,
+} from './api/discovery';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
+import { session } from './auth';
 import { Nav } from './nav';
 import { colors } from './theme';
 import { categories, artisans, quotes, naira } from './data';
@@ -82,20 +96,92 @@ const CurvedHero = ({
    ============================================================ */
 
 export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
-  const a = artisans.find(x => x.id === id) || artisans[0];
+  const [artisan, setArtisan] = useState<ApiPublicArtisan | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const catName = categories.find(c => c.id === a.category)?.name || 'Service';
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      discoveryApi.getPublicArtisan(id),
+      savedArtisansStore.getIds(session.id),
+    ])
+      .then(([prof, savedIds]) => {
+        if (!alive) return;
+        setArtisan(prof);
+        setSaved(savedIds.includes(prof.id));
+      })
+      .catch((e: any) => {
+        if (alive) setError(e?.message || 'Artisan profile could not be loaded.');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  const toggleSave = async () => {
+    if (!artisan) return;
+    const next = await savedArtisansStore.toggle(session.id, artisan.id);
+    setSaved(next);
+  };
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <CurvedHero title="Artisan Profile" onBack={nav.pop} bottomPad={16} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator color={colors.green} size="large" />
+          <Muted style={{ marginTop: 10 }}>Loading approved profile…</Muted>
+        </View>
+      </View>
+    );
+  }
+
+  if (error || !artisan) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <CurvedHero title="Artisan Profile" onBack={nav.pop} bottomPad={16} />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={{ fontSize: 42 }}>🔍</Text>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17, marginTop: 10 }}>
+            Profile unavailable
+          </Text>
+          <Muted style={{ textAlign: 'center', marginTop: 6 }}>
+            {error || 'This artisan profile is no longer available.'}
+          </Muted>
+          <Btn title="Go back" kind="outline" style={{ marginTop: 18, minWidth: 160 }} onPress={nav.pop} />
+        </View>
+      </View>
+    );
+  }
+
+  const initials =
+    artisan.displayName
+      .split(' ')
+      .map(w => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'HG';
+  const primaryCat = artisan.categories[0]?.name || 'Service Specialist';
+  const primaryArea = artisan.areas[0]?.name || 'Ibadan';
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <CurvedHero
         title="Artisan Profile"
-        subtitle={`${catName} · ${a.area}`}
+        subtitle={`${primaryCat.split('&')[0].trim()} · ${primaryArea}`}
         onBack={nav.pop}
         bottomPad={16}
         right={
           <TouchableOpacity
-            onPress={() => setSaved(!saved)}
+            onPress={toggleSave}
             style={{
               width: 38,
               height: 38,
@@ -117,7 +203,7 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
           <View style={{ position: 'absolute', left: -50, bottom: -55, width: 140, height: 140, borderRadius: 70, backgroundColor: colors.green, opacity: 0.22 }} />
           <View style={{ padding: 4, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.22)' }}>
             <View style={{ padding: 3, borderRadius: 48, backgroundColor: '#fff' }}>
-              <Avatar initials={a.initials} size={78} />
+              <Avatar initials={initials} photoUrl={artisan.photoUrl} size={78} />
             </View>
             <View
               style={{
@@ -127,23 +213,26 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
                 width: 18,
                 height: 18,
                 borderRadius: 9,
-                backgroundColor: a.available ? colors.green : colors.warn,
+                backgroundColor: artisan.available ? colors.green : colors.warn,
                 borderWidth: 3,
                 borderColor: colors.navy,
               }}
             />
           </View>
-          <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{a.name}</Text>
-          <Text style={{ color: '#CBD5E1', fontSize: 13, marginTop: 2 }}>{catName} · {a.years} years experience · {a.area}</Text>
-          <Row style={{ marginTop: 10 }}>
-            {a.verified && (
-              <View style={{ backgroundColor: 'rgba(29,185,84,0.24)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginRight: 8 }}>
-                <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '800' }}>✓ Identity verified</Text>
+          <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{artisan.displayName}</Text>
+          <Text style={{ color: '#CBD5E1', fontSize: 13, marginTop: 2, textAlign: 'center' }}>
+            {primaryCat}
+            {artisan.yearsExperience != null ? ` · ${artisan.yearsExperience} yrs experience` : ''} · {primaryArea}
+          </Text>
+          <Row style={{ marginTop: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {artisan.approved && (
+              <View style={{ backgroundColor: 'rgba(29,185,84,0.24)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '800' }}>✓ Approved artisan</Text>
               </View>
             )}
-            <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5 }}>
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 5, marginBottom: 4 }}>
               <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '700' }}>
-                {a.available ? '● Available now' : '● Busy today'}
+                {artisan.available ? '● Available now' : '● Currently busy'}
               </Text>
             </View>
           </Row>
@@ -152,9 +241,9 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
         {/* 3-stat card */}
         <Row style={{ marginTop: 14, marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
           {[
-            [`${a.rating.toFixed(1)} ★`, `${a.reviews} reviews`, colors.warn],
-            [String(a.jobs), 'Jobs done', colors.navy],
-            [a.distance, 'Away', colors.green],
+            [artisan.ratingCount > 0 ? `${artisan.ratingAvg.toFixed(1)} ★` : 'New', `${artisan.ratingCount} reviews`, colors.warn],
+            [String(artisan.completedJobs), 'Jobs done', colors.navy],
+            [artisan.yearsExperience != null ? `${artisan.yearsExperience} yrs` : '—', 'Experience', colors.green],
           ].map(([v, l, c], i) => (
             <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
               <Text style={{ color: c, fontSize: 18, fontWeight: '800' }}>{v}</Text>
@@ -164,83 +253,123 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
         </Row>
 
         <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-          {/* About */}
+          {/* About, Skills, Working Hours & Service Areas */}
           <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5 }}>About</Text>
-            <Muted style={{ marginTop: 6 }}>{a.summary} Reliable workmanship with transparent quotes before work begins.</Muted>
+            <Muted style={{ marginTop: 6 }}>
+              {artisan.bio || 'Approved Handygo specialist serving Ibadan with transparent written quotes.'}
+            </Muted>
 
-            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 14, marginBottom: 8 }}>Service areas in Ibadan</Text>
+            {artisan.skills.length > 0 && (
+              <>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 14, marginBottom: 8 }}>Skills</Text>
+                <Row style={{ flexWrap: 'wrap' }}>
+                  {artisan.skills.map(skill => (
+                    <View key={skill} style={{ backgroundColor: '#F0FDF4', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5, marginRight: 6, marginBottom: 6 }}>
+                      <Text style={{ color: colors.greenDark, fontSize: 12, fontWeight: '700' }}>• {skill}</Text>
+                    </View>
+                  ))}
+                </Row>
+              </>
+            )}
+
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 12, marginBottom: 8 }}>Service areas in Ibadan</Text>
             <Row style={{ flexWrap: 'wrap' }}>
-              {[a.area, 'Ring Road', 'Agodi', 'Challenge'].map(area => (
-                <View key={area} style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 6, marginRight: 6, marginBottom: 6 }}>
-                  <Text style={{ color: colors.navy, fontSize: 12, fontWeight: '700' }}>📍 {area}</Text>
+              {artisan.areas.map(area => (
+                <View key={area.id} style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 6, marginRight: 6, marginBottom: 6 }}>
+                  <Text style={{ color: colors.navy, fontSize: 12, fontWeight: '700' }}>📍 {area.name}</Text>
                 </View>
               ))}
             </Row>
+
+            {(artisan.workingDays.length > 0 || artisan.workingHours) && (
+              <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>
+                🕒 {artisan.workingDays.join(', ')} {artisan.workingHours ? `· ${artisan.workingHours}` : ''} ({artisan.timezone || 'Africa/Lagos'})
+              </Text>
+            )}
           </View>
 
-          {/* Work samples */}
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 10 }}>Work samples</Text>
-          <Row style={{ marginBottom: 16 }}>
-            {[
-              ['🪑', 'Cabinet repair', '#FEF3C7'],
-              ['🚪', 'Oak door fit', '#DBEAFE'],
-              ['🗄️', 'Wardrobe', '#DCFCE7'],
-            ].map(([emoji, cap, bg], i) => (
-              <View
-                key={cap}
-                style={{
-                  flex: 1,
-                  backgroundColor: '#fff',
-                  borderRadius: 16,
-                  padding: 8,
-                  marginLeft: i ? 8 : 0,
-                  ...shadow,
-                }}
-              >
-                <View style={{ height: 74, borderRadius: 12, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ fontSize: 32 }}>{emoji}</Text>
-                </View>
-                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 11, textAlign: 'center', marginTop: 6 }} numberOfLines={1}>{cap}</Text>
-              </View>
-            ))}
-          </Row>
+          {/* Portfolio work samples */}
+          {artisan.portfolioUrls.length > 0 && (
+            <>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 10 }}>Work samples</Text>
+              <Row style={{ flexWrap: 'wrap', marginBottom: 14 }}>
+                {artisan.portfolioUrls.map((url, i) => (
+                  <View
+                    key={url + i}
+                    style={{
+                      width: '31%',
+                      aspectRatio: 1,
+                      marginRight: i % 3 === 2 ? 0 : '3.5%',
+                      marginBottom: 10,
+                      borderRadius: 16,
+                      overflow: 'hidden',
+                      backgroundColor: '#E0E7FF',
+                      ...shadow,
+                    }}
+                  >
+                    <Image
+                      source={{ uri: resolveMediaUrl(url) || url }}
+                      style={{ width: '100%', height: '100%' }}
+                    />
+                  </View>
+                ))}
+              </Row>
+            </>
+          )}
 
           {/* Reviews */}
           <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>Customer reviews</Text>
-            <Text style={{ color: colors.muted, fontSize: 12 }}>{a.reviews} total</Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{artisan.ratingCount} total</Text>
           </Row>
-          {[
-            { name: 'Ngozi E.', init: 'NE', rating: 5, time: '2 weeks ago', body: 'Neat work and arrived right on time. Quote matched the final bill.' },
-            { name: 'Kehinde O.', init: 'KO', rating: 4, time: '1 month ago', body: 'Good finish and polite communication. Took an extra morning to dry.' },
-          ].map(rev => (
-            <View key={rev.name} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 12, ...shadow }}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <Row>
-                  <Avatar initials={rev.init} size={32} />
-                  <View style={{ marginLeft: 10 }}>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>{rev.name}</Text>
-                    <Text style={{ color: colors.muted, fontSize: 11 }}>{rev.time}</Text>
-                  </View>
-                </Row>
-                <Stars rating={rev.rating} />
-              </Row>
-              <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginTop: 8 }}>{rev.body}</Text>
+          {artisan.recentReviews.length === 0 ? (
+            <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 14, ...shadow }}>
+              <Muted>No completed-job reviews yet. Verified reviews appear here once jobs are completed.</Muted>
             </View>
-          ))}
+          ) : (
+            artisan.recentReviews.map(rev => (
+              <View key={rev.id} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 12, ...shadow }}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Row>
+                    <Avatar initials={rev.authorName.slice(0, 2).toUpperCase()} size={32} />
+                    <View style={{ marginLeft: 10 }}>
+                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>{rev.authorName}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 11 }}>
+                        {new Date(rev.createdAt).toLocaleDateString()}
+                      </Text>
+                    </View>
+                  </Row>
+                  <Stars rating={rev.rating} />
+                </Row>
+                {rev.comment && (
+                  <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginTop: 8 }}>{rev.comment}</Text>
+                )}
+              </View>
+            ))
+          )}
 
-          {/* Verification disclosure */}
+          {/* Privacy & approval disclosure */}
           <View style={{ backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12, marginBottom: 16 }}>
             <Text style={{ color: colors.navy, fontSize: 12, lineHeight: 18 }}>
-              🛡️ The ID badge confirms an identity check only — it is not a trade certification. Exact personal address is never shared publicly.
+              🛡️ Approved profiles have been reviewed by Handygo operations. Exact personal phone and address details are never exposed publicly.
             </Text>
           </View>
 
           {/* Action bar */}
           <Row>
-            <Btn title="💬 Message" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => nav.push('chat', { who: a.name })} />
-            <Btn title="Request quote" style={{ flex: 1.4 }} onPress={() => nav.push('postJob')} />
+            <Btn title="💬 Message" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => nav.push('chat', { who: artisan.displayName })} />
+            <Btn
+              title="Request quote"
+              style={{ flex: 1.4 }}
+              onPress={() =>
+                nav.push('postJob', {
+                  targetArtisanId: artisan.id,
+                  targetArtisanName: artisan.displayName,
+                  categoryId: artisan.categories[0]?.id,
+                })
+              }
+            />
           </Row>
         </View>
       </ScrollView>
