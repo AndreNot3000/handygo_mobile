@@ -1,24 +1,72 @@
 import { apiRequest } from './client';
 
-export function formatKobo(kobo: string | number | null | undefined): string {
+/**
+ * Lossless BigInt kobo -> Naira string formatter (never converts BigInt to JS Number).
+ * Examples: "4100000" -> "₦41,000", "4100050" -> "₦41,000.50", "-500000" -> "-₦5,000"
+ */
+export function formatKobo(kobo: string | bigint | number | null | undefined): string {
   if (kobo === null || kobo === undefined || kobo === '') return '₦0';
   try {
-    const raw = typeof kobo === 'number' ? Math.trunc(kobo) : Number(BigInt(kobo));
-    const naira = Math.round(raw / 100);
-    return `₦${naira.toLocaleString('en-NG')}`;
+    const raw =
+      typeof kobo === 'bigint'
+        ? kobo
+        : typeof kobo === 'number'
+        ? BigInt(Math.trunc(kobo))
+        : BigInt(String(kobo).trim());
+    const neg = raw < 0n;
+    const abs = neg ? -raw : raw;
+    const nairaPart = abs / 100n;
+    const koboPart = abs % 100n;
+    const grouped = nairaPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const frac = koboPart > 0n ? `.${koboPart.toString().padStart(2, '0')}` : '';
+    return `${neg ? '−' : ''}₦${grouped}${frac}`;
   } catch {
     return '₦0';
   }
 }
 
+export function formatSignedDeltaKobo(kobo: string | bigint | null | undefined): string {
+  if (kobo === null || kobo === undefined || kobo === '') return '₦0';
+  try {
+    const raw = typeof kobo === 'bigint' ? kobo : BigInt(String(kobo).trim());
+    if (raw > 0n) return `+${formatKobo(raw)}`;
+    return formatKobo(raw);
+  } catch {
+    return '₦0';
+  }
+}
+
+/** Parses whole-Naira digit string into lossless BigInt kobo (no floating-point math). */
+export function parseNairaInputToKobo(input: string): bigint {
+  const digits = String(input ?? '').replace(/\D/g, '');
+  if (!digits) return 0n;
+  return BigInt(digits) * 100n;
+}
+
+/** Exact BigInt commission preview matching backend MoneyCalculationService (floor bps/10000). */
+export function computeCommissionPreviewKobo(
+  grossKobo: bigint,
+  commissionBps = 1000,
+): { commissionKobo: bigint; artisanNetKobo: bigint } {
+  const safeGross = grossKobo < 0n ? 0n : grossKobo;
+  const bps = BigInt(Math.max(0, Math.min(5000, Math.trunc(commissionBps))));
+  const commissionKobo = (safeGross * bps) / 10_000n;
+  return {
+    commissionKobo,
+    artisanNetKobo: safeGross - commissionKobo,
+  };
+}
+
 export function nairaToKoboString(naira: number): string {
   const safe = Math.max(0, Math.round(naira));
-  return String(safe * 100);
+  return (BigInt(safe) * 100n).toString();
 }
 
 export interface ApiQuoteVersion {
   id: string;
   version: number;
+  labourKobo?: string;
+  materialsKobo?: string;
   totalKobo: string;
   scope: string;
   breakdown: {
@@ -33,7 +81,9 @@ export interface ApiQuoteVersion {
   estimatedDays: number | null;
   startAt: string | null;
   validUntil: string;
+  isExpired?: boolean;
   reason: string | null;
+  createdById?: string | null;
   createdAt: string;
 }
 
@@ -84,10 +134,13 @@ export interface ApiChangeOrder {
   id: string;
   jobId: string;
   proposedById: string;
+  previousTotalKobo?: string | null;
   deltaKobo: string;
+  proposedTotalKobo?: string | null;
   description: string;
   reason: string | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED';
+  expiresAt?: string | null;
   respondedById: string | null;
   respondedAt: string | null;
   responseNote: string | null;
@@ -97,37 +150,63 @@ export interface ApiChangeOrder {
 export interface ApiJobEvent {
   id: string;
   jobId: string;
+  eventType?: string;
   fromStatus: string | null;
   toStatus: string;
   actorId: string | null;
+  actorRole?: string | null;
   note: string | null;
   createdAt: string;
+}
+
+export interface ApiJobCompletion {
+  id: string;
+  submittedById: string;
+  note: string | null;
+  supersededAt: string | null;
+  supersededReason: string | null;
+  createdAt: string;
+  media: Array<{
+    mediaAssetId: string;
+    url: string;
+    signedUrl: string;
+  }>;
 }
 
 export interface ApiJob {
   id: string;
   requestId: string;
   artisanId: string;
+  acceptedQuoteId?: string | null;
   quoteVersionId: string;
   status: string;
+  originalAgreedTotalKobo?: string;
+  agreedLabourKobo?: string | null;
+  agreedMaterialsKobo?: string | null;
+  approvedChangeOrderTotalKobo?: string;
   agreedTotalKobo: string;
+  finalAgreedTotalKobo?: string;
   commissionBps: number;
   commissionKobo: string;
   artisanNetKobo: string;
   scheduledAt: string | null;
+  confirmedAt?: string | null;
+  confirmDeadlineAt?: string | null;
   completionNote: string | null;
   completionMedia: Array<{
     mediaAssetId: string;
     url: string;
     signedUrl: string;
   }>;
+  completions?: ApiJobCompletion[];
   completedAt: string | null;
   cancelReason: string | null;
   cancelledAt: string | null;
   createdAt: string;
   updatedAt: string;
   serviceAddress: {
-    addressLine: string;
+    addressMasked?: boolean;
+    addressLine: string | null;
     lat: number | null;
     lng: number | null;
     area: { id: string; name: string; slug: string; city: string };
@@ -389,7 +468,11 @@ export const jobsApi = {
     changeOrderId: string,
     decision: 'APPROVE' | 'REJECT',
     note?: string,
-  ): Promise<{ changeOrder: ApiChangeOrder; job: ApiJob }> {
+  ): Promise<{
+    changeOrder: ApiChangeOrder;
+    job: ApiJob;
+    returnedToInProgress?: boolean;
+  }> {
     return apiRequest(
       `/change-orders/${encodeURIComponent(changeOrderId)}/respond`,
       {

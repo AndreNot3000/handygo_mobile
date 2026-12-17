@@ -18,6 +18,7 @@ import {
   ApiJob,
   ApiQuote,
   formatKobo,
+  formatSignedDeltaKobo,
   jobsApi,
   nairaToKoboString,
   quotesApi,
@@ -787,6 +788,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmWithdrawId, setConfirmWithdrawId] = useState<string | null>(null);
 
   const loadAll = async (sortOrder: typeof sort = sort) => {
     setErrorMsg(null);
@@ -818,6 +820,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
     try {
       const updated = await quotesApi.withdraw(quote.id, 'Withdrawn by artisan');
       setMyQuotes(prev => prev.map(q => (q.id === quote.id ? updated : q)));
+      setConfirmWithdrawId(null);
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not withdraw quotation');
     } finally {
@@ -1017,14 +1020,36 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
                       ) : null}
                     </View>
 
-                    {canModify && (
+                    {canModify && confirmWithdrawId === q.id ? (
+                      <View style={{ marginTop: 12, backgroundColor: '#FEF2F2', borderRadius: 12, padding: 10, borderWidth: 1, borderColor: '#FECACA' }}>
+                        <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12 }}>
+                          Withdraw this quotation? You cannot re-activate it after withdrawal.
+                        </Text>
+                        <Row style={{ marginTop: 8 }}>
+                          <Btn
+                            title="Keep quote"
+                            kind="outline"
+                            small
+                            style={{ flex: 1, marginRight: 8 }}
+                            onPress={() => setConfirmWithdrawId(null)}
+                          />
+                          <Btn
+                            title={busyId === q.id ? 'Withdrawing…' : 'Confirm withdraw'}
+                            kind="danger"
+                            small
+                            style={{ flex: 1.3 }}
+                            onPress={() => handleWithdrawQuote(q)}
+                          />
+                        </Row>
+                      </View>
+                    ) : canModify ? (
                       <Row style={{ marginTop: 12 }}>
                         <Btn
-                          title={busyId === q.id ? 'Withdrawing…' : 'Withdraw'}
+                          title="Withdraw"
                           kind="outline"
                           small
                           style={{ flex: 1, marginRight: 8 }}
-                          onPress={() => handleWithdrawQuote(q)}
+                          onPress={() => setConfirmWithdrawId(q.id)}
                         />
                         <Btn
                           title="Revise quote"
@@ -1041,7 +1066,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
                           }
                         />
                       </Row>
-                    )}
+                    ) : null}
 
                     {q.status === 'ACCEPTED' && (
                       <View style={{ backgroundColor: '#F0FDF4', borderRadius: 10, padding: 9, marginTop: 10 }}>
@@ -1718,14 +1743,32 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                             </TouchableOpacity>
                           </Row>
                           <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
-                            <Text style={{ color: colors.navy, fontSize: 12.5, fontWeight: '700' }}>
-                              📍 {job.serviceAddress.addressLine} ({job.serviceAddress.area.name})
-                            </Text>
-                            <Text style={{ color: colors.greenDark, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
-                              ✓ Exact service address unlocked after quote selection
-                            </Text>
+                            {job.serviceAddress.addressMasked || !job.serviceAddress.addressLine ? (
+                              <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>
+                                🔒 Exact service address hidden ({job.serviceAddress.area.name})
+                              </Text>
+                            ) : (
+                              <>
+                                <Text style={{ color: colors.navy, fontSize: 12.5, fontWeight: '700' }}>
+                                  📍 {job.serviceAddress.addressLine} ({job.serviceAddress.area.name})
+                                </Text>
+                                <Text style={{ color: colors.greenDark, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+                                  ✓ Exact service address unlocked after quote selection
+                                </Text>
+                              </>
+                            )}
                           </View>
                         </View>
+
+                        {/* Superseded completion notice (if approved ChangeOrder returned job to IN_PROGRESS) */}
+                        {job.status === 'IN_PROGRESS' &&
+                          (job.completions ?? []).some(c => Boolean(c.supersededAt)) && (
+                            <View style={{ marginTop: 12, backgroundColor: '#EFF6FF', borderRadius: 12, padding: 10, borderWidth: 1, borderColor: '#BFDBFE' }}>
+                              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12 }}>
+                                🔄 Scope updated via Change Order — please submit fresh completion evidence once the updated work is done.
+                              </Text>
+                            </View>
+                          )}
 
                         {/* Existing Change Orders on this job */}
                         {job.changeOrders.length > 0 && (
@@ -1734,9 +1777,7 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                               Change orders ({job.changeOrders.length})
                             </Text>
                             {job.changeOrders.map(co => {
-                              const rawDelta = Number(BigInt(co.deltaKobo));
-                              const sign = rawDelta >= 0 ? '+' : '−';
-                              const formattedDelta = `${sign}${formatKobo(String(Math.abs(rawDelta)))}`;
+                              const formattedDelta = formatSignedDeltaKobo(co.deltaKobo);
                               const canRespond =
                                 co.status === 'PENDING' && co.proposedById !== session.id;
                               return (

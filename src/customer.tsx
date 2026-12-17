@@ -21,6 +21,7 @@ import {
   ApiJob,
   ApiQuote,
   formatKobo,
+  formatSignedDeltaKobo,
   jobsApi,
   quotesApi,
 } from './api/quotes';
@@ -999,6 +1000,8 @@ export function JobDetail({
   const [activeJob, setActiveJob] = useState<ApiJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoBanner, setInfoBanner] = useState<string | null>(null);
+  const [confirmingQuoteId, setConfirmingQuoteId] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [jobActionBusy, setJobActionBusy] = useState<string | null>(null);
@@ -1061,9 +1064,11 @@ export function JobDetail({
     if (selectingId) return;
     setSelectingId(q.id);
     setErrorMsg(null);
+    setInfoBanner(null);
     try {
       const job = await jobsApi.acceptQuote(q.id, q.currentVersion);
       setActiveJob(job);
+      setConfirmingQuoteId(null);
       // Reload request & quotes so competing quotes reflect DECLINED in PostgreSQL
       if (request) {
         const [reqData, quotesRes] = await Promise.all([
@@ -1074,7 +1079,10 @@ export function JobDetail({
         setLiveQuotes(quotesRes.quotes);
       }
     } catch (e: any) {
-      setErrorMsg(e?.message || 'Could not accept quotation. Please refresh and try again.');
+      setErrorMsg(e?.message || 'Could not accept quotation. Refreshing latest quotes…');
+      setConfirmingQuoteId(null);
+      // Re-fetch authoritative state on 409 conflicts (revised/expired/already accepted)
+      await loadData();
     } finally {
       setSelectingId(null);
     }
@@ -1101,11 +1109,18 @@ export function JobDetail({
     if (jobActionBusy) return;
     setJobActionBusy(changeOrderId);
     setErrorMsg(null);
+    setInfoBanner(null);
     try {
       const res = await jobsApi.respondChangeOrder(changeOrderId, decision);
       setActiveJob(res.job);
+      if (res.returnedToInProgress) {
+        setInfoBanner(
+          '✓ Change order approved and agreed price updated. Because the scope changed after completion was submitted, the job has returned to In Progress so the artisan can submit fresh completion evidence.',
+        );
+      }
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not respond to change order.');
+      await loadData();
     } finally {
       setJobActionBusy(null);
     }
@@ -1257,6 +1272,22 @@ export function JobDetail({
               </Text>
             </View>
           )}
+          {infoBanner && (
+            <View
+              style={{
+                backgroundColor: '#EFF6FF',
+                borderWidth: 1,
+                borderColor: '#BFDBFE',
+                borderRadius: 16,
+                padding: 13,
+                marginBottom: 12,
+              }}
+            >
+              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5, lineHeight: 18 }}>
+                {infoBanner}
+              </Text>
+            </View>
+          )}
 
           {!activeJob ? (
             <>
@@ -1390,26 +1421,63 @@ export function JobDetail({
                               Revision note (v{q.currentVersion}): {latest.reason}
                             </Text>
                           ) : null}
+                          {q.versions.length > 1 && (
+                            <Text style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+                              History:{' '}
+                              {q.versions
+                                .slice(1)
+                                .map(pv => `v${pv.version} (${formatKobo(pv.totalKobo)})`)
+                                .join(' · ')}
+                            </Text>
+                          )}
                         </View>
                       ) : null}
 
-                      <Row style={{ marginTop: 14 }}>
-                        <Btn
-                          title="💬 Ask"
-                          kind="outline"
-                          small
-                          style={{ flex: 1, marginRight: 8 }}
-                          onPress={() => nav.push('chat', { who: q.artisan.displayName })}
-                        />
-                        {selectable && (
+                      {confirmingQuoteId === q.id && selectable ? (
+                        <View style={{ marginTop: 12, backgroundColor: '#F0FDF4', borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: colors.green }}>
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>
+                            Confirm Agreement Summary
+                          </Text>
+                          <Text style={{ color: colors.navy, fontSize: 12, marginTop: 4, lineHeight: 17 }}>
+                            Artisan: <Text style={{ fontWeight: '800' }}>{q.artisan.displayName}</Text> · Total:{' '}
+                            <Text style={{ fontWeight: '800' }}>{formatKobo(latest?.totalKobo)}</Text> (v{q.currentVersion}).{'\n'}
+                            Selecting locks this scope & price, closes competing quotes, and shares your exact service address only with {q.artisan.displayName}.
+                          </Text>
+                          <Row style={{ marginTop: 10 }}>
+                            <Btn
+                              title="Cancel"
+                              kind="outline"
+                              small
+                              style={{ flex: 1, marginRight: 8 }}
+                              onPress={() => setConfirmingQuoteId(null)}
+                            />
+                            <Btn
+                              title={isBusy ? 'Locking…' : '✓ Confirm & lock'}
+                              small
+                              style={{ flex: 1.6 }}
+                              onPress={() => handleSelectQuote(q)}
+                            />
+                          </Row>
+                        </View>
+                      ) : (
+                        <Row style={{ marginTop: 14 }}>
                           <Btn
-                            title={isBusy ? 'Locking quote…' : 'Select quote'}
+                            title="💬 Ask"
+                            kind="outline"
                             small
-                            style={{ flex: 1.5, opacity: selectingId && !isBusy ? 0.5 : 1 }}
-                            onPress={() => handleSelectQuote(q)}
+                            style={{ flex: 1, marginRight: 8 }}
+                            onPress={() => nav.push('chat', { who: q.artisan.displayName })}
                           />
-                        )}
-                      </Row>
+                          {selectable && (
+                            <Btn
+                              title="Select quote"
+                              small
+                              style={{ flex: 1.5, opacity: selectingId && !isBusy ? 0.5 : 1 }}
+                              onPress={() => setConfirmingQuoteId(q.id)}
+                            />
+                          )}
+                        </Row>
+                      )}
                     </View>
                   );
                 })
@@ -1468,9 +1536,7 @@ export function JobDetail({
                     Scope & Price Change Orders ({activeJob.changeOrders.length})
                   </Text>
                   {activeJob.changeOrders.map(co => {
-                    const rawDelta = Number(BigInt(co.deltaKobo));
-                    const sign = rawDelta >= 0 ? '+' : '−';
-                    const formattedDelta = `${sign}${formatKobo(String(Math.abs(rawDelta)))}`;
+                    const formattedDelta = formatSignedDeltaKobo(co.deltaKobo);
                     const canRespond =
                       co.status === 'PENDING' && co.proposedById !== session.id;
                     const busy = jobActionBusy === co.id;

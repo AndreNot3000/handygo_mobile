@@ -8,8 +8,10 @@ import { profilesApi } from './api/profiles';
 import {
   ApiJob,
   ApiQuote,
+  computeCommissionPreviewKobo,
+  formatKobo,
   jobsApi,
-  nairaToKoboString,
+  parseNairaInputToKobo,
   quotesApi,
 } from './api/quotes';
 import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
@@ -414,7 +416,7 @@ export interface QuoteFormParams {
 function koboToNairaInput(kobo?: string | null): string {
   if (!kobo) return '0';
   try {
-    return String(Math.round(Number(BigInt(kobo)) / 100));
+    return (BigInt(kobo) / 100n).toString();
   } catch {
     return '0';
   }
@@ -483,12 +485,14 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const lNum = parseInt(labour.replace(/\D/g, ''), 10) || 0;
-  const mNum = parseInt(materials.replace(/\D/g, ''), 10) || 0;
-  const inspNum = inspect ? parseInt(inspectFee.replace(/\D/g, ''), 10) || 0 : 0;
-  const total = lNum + mNum;
-  const commission = Math.round(total * 0.1);
-  const net = total - commission;
+  const labourKobo = parseNairaInputToKobo(labour);
+  const materialsKobo = parseNairaInputToKobo(materials);
+  const inspKobo = inspect ? parseNairaInputToKobo(inspectFee) : 0n;
+  const totalKobo = labourKobo + materialsKobo;
+  const { commissionKobo, artisanNetKobo } = computeCommissionPreviewKobo(
+    totalKobo,
+    existing?.commissionBps ?? 1000,
+  );
 
   const titleLine =
     params?.requestTitle || existing?.request?.title || 'Job Request Quotation';
@@ -505,7 +509,7 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
       setErrorMsg('Missing job request reference. Go back and open a request first.');
       return;
     }
-    if (total < 100) {
+    if (totalKobo < 10_000n) {
       setErrorMsg('Total quote amount must be at least ₦100.');
       return;
     }
@@ -513,18 +517,22 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
       setErrorMsg('Please describe the included scope in at least 10 characters.');
       return;
     }
+    if (isRevision && revisionReason.trim().length < 3) {
+      setErrorMsg('Please explain what changed (at least 3 characters) for this revision.');
+      return;
+    }
 
     setSubmitting(true);
     try {
       const payload = {
-        totalKobo: nairaToKoboString(total),
-        labourKobo: nairaToKoboString(lNum),
-        materialsKobo: nairaToKoboString(mNum),
-        materialsIncluded: mNum > 0,
+        totalKobo: totalKobo.toString(),
+        labourKobo: labourKobo.toString(),
+        materialsKobo: materialsKobo.toString(),
+        materialsIncluded: materialsKobo > 0n,
         scope: scope.trim(),
         exclusions: exclusions.trim() || undefined,
         needsInspection: inspect,
-        inspectionFeeKobo: inspect && inspNum > 0 ? nairaToKoboString(inspNum) : undefined,
+        inspectionFeeKobo: inspect && inspKobo > 0n ? inspKobo.toString() : undefined,
         estimatedDays: chipToDays(duration),
         startAt: chipToStartIso(start),
         validHours: chipToValidHours(validity),
@@ -533,7 +541,7 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
       if (isRevision && quoteId) {
         await quotesApi.revise(quoteId, {
           ...payload,
-          reason: revisionReason.trim() || undefined,
+          reason: revisionReason.trim(),
         });
       } else {
         await quotesApi.create(requestId, payload);
@@ -605,34 +613,44 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
             </View>
           </Row>
 
-          {/* Live commission breakdown */}
+          {/* Live commission breakdown (pure BigInt kobo preview) */}
           <View style={{ backgroundColor: '#F0FDF4', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#BBF7D0' }}>
             <Row style={{ justifyContent: 'space-between' }}>
               <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13 }}>Customer total</Text>
-              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>{naira(total)}</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>{formatKobo(totalKobo)}</Text>
             </Row>
             <Row style={{ justifyContent: 'space-between', marginTop: 4 }}>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>Handygo commission (10%)</Text>
-              <Text style={{ color: colors.muted, fontWeight: '700', fontSize: 12 }}>−{naira(commission)}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>Handygo commission preview (10%)</Text>
+              <Text style={{ color: colors.muted, fontWeight: '700', fontSize: 12 }}>−{formatKobo(commissionKobo)}</Text>
             </Row>
             <View style={{ height: 1, backgroundColor: '#BBF7D0', marginVertical: 8 }} />
             <Row style={{ justifyContent: 'space-between' }}>
               <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 13 }}>Estimated payout</Text>
-              <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 17 }}>{naira(net)}</Text>
+              <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 17 }}>{formatKobo(artisanNetKobo)}</Text>
             </Row>
           </View>
         </View>
 
-        {/* Revision reason (only when revising) */}
+        {/* Previous version summary + required revision reason (only when revising) */}
         {isRevision && (
           <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+            {latest && (
+              <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginBottom: 12 }}>
+                <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '800' }}>
+                  PREVIOUS VERSION (v{latest.version}) — PRESERVED IN HISTORY
+                </Text>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14, marginTop: 3 }}>
+                  {formatKobo(latest.totalKobo)} · {latest.scope}
+                </Text>
+              </View>
+            )}
             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 8 }}>
-              Reason for revision
+              Reason for revision *
             </Text>
             <TextInput
               value={revisionReason}
               onChangeText={setRevisionReason}
-              placeholder="e.g. Adjusted price after clarifying materials"
+              placeholder="Required: explain what changed (e.g. Discounted materials)"
               placeholderTextColor="#94A3B8"
               style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontSize: 13.5 }}
             />
@@ -713,8 +731,8 @@ export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams 
                   ? 'Saving revision…'
                   : 'Sending quotation…'
                 : isRevision
-                ? `Save ${nextVersionLabel} · ${naira(total)}`
-                : `Send quotation · ${naira(total)}`
+                ? `Save ${nextVersionLabel} · ${formatKobo(totalKobo)}`
+                : `Send quotation · ${formatKobo(totalKobo)}`
             }
             style={{ opacity: submitting ? 0.65 : 1 }}
             onPress={handleSubmit}
