@@ -8,9 +8,21 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
-import { resolveMediaUrl } from './api/media';
-import { ApiQuote, formatKobo, quotesApi } from './api/quotes';
+import {
+  ApiArtisanMatchingRequest,
+  ApiCustomerRequest,
+  requestsApi,
+} from './api/discovery';
+import { pickAndUploadImage, resolveMediaUrl } from './api/media';
+import {
+  ApiJob,
+  ApiQuote,
+  formatKobo,
+  jobsApi,
+  nairaToKoboString,
+  quotesApi,
+} from './api/quotes';
+import { session } from './auth';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { naira } from './data';
@@ -151,26 +163,122 @@ const Hero = ({
 );
 
 /* ============================================================
-   1. CUSTOMER — MY JOBS
+   1. CUSTOMER — MY JOBS (LIVE API)
    ============================================================ */
+
+function initialsFromName(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .map(w => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'HG'
+  );
+}
+
+function customerJobProgress(status: string): { stage: string; pct: string; color: string; badge: string } {
+  switch (status) {
+    case 'AWAITING_ARTISAN_CONFIRMATION':
+      return { stage: 'Stage 3 of 6 · Waiting for artisan confirmation', pct: '45%', color: colors.warn, badge: '⏳ AWAITING CONFIRM' };
+    case 'CONFIRMED':
+    case 'SCHEDULED':
+      return { stage: 'Stage 4 of 6 · Appointment confirmed', pct: '65%', color: colors.blue, badge: '📅 SCHEDULED' };
+    case 'IN_PROGRESS':
+      return { stage: 'Stage 5 of 6 · Work in progress', pct: '78%', color: colors.green, badge: '● IN PROGRESS' };
+    case 'COMPLETION_SUBMITTED':
+      return { stage: 'Stage 6 of 6 · Review & confirm completion', pct: '92%', color: colors.purple, badge: '📸 REVIEW WORK' };
+    case 'COMPLETED':
+    case 'CLOSED':
+    case 'CONFIRMED_COMPLETE':
+      return { stage: 'Completed', pct: '100%', color: colors.greenDark, badge: '✓ COMPLETED' };
+    case 'DISPUTED':
+      return { stage: 'Under review', pct: '80%', color: colors.danger, badge: '⚖️ DISPUTED' };
+    default:
+      return { stage: status.replace(/_/g, ' '), pct: '30%', color: colors.muted, badge: status.replace(/_/g, ' ') };
+  }
+}
 
 export function CustomerMyJobs({ nav }: { nav: Nav }) {
   const [tab, setTab] = useState<'active' | 'completed' | 'cancelled'>('active');
+  const [jobs, setJobs] = useState<ApiJob[]>([]);
+  const [requestsList, setRequestsList] = useState<ApiCustomerRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadAll = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [jobsRes, reqsRes] = await Promise.all([
+        jobsApi.listMine({ limit: 50 }),
+        requestsApi.listMine({ limit: 50 }),
+      ]);
+      setJobs(jobsRes.jobs);
+      setRequestsList(reqsRes.requests);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load your jobs.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const activeJobs = jobs.filter(j =>
+    [
+      'QUOTE_SELECTED',
+      'AWAITING_ARTISAN_CONFIRMATION',
+      'CONFIRMED',
+      'SCHEDULED',
+      'IN_PROGRESS',
+      'COMPLETION_SUBMITTED',
+      'DISPUTED',
+    ].includes(j.status),
+  );
+  const openRequests = requestsList.filter(
+    r =>
+      !r.jobId &&
+      (r.status === 'OPEN_FOR_QUOTES' || r.status === 'QUOTES_RECEIVED'),
+  );
+  const completedJobs = jobs.filter(j =>
+    ['COMPLETED', 'CLOSED', 'CONFIRMED_COMPLETE', 'DISPUTE_RESOLVED'].includes(j.status),
+  );
+  const cancelledJobs = jobs.filter(j =>
+    ['CANCELLED', 'EXPIRED'].includes(j.status),
+  );
+  const cancelledRequests = requestsList.filter(
+    r => !r.jobId && ['CANCELLED', 'EXPIRED'].includes(r.status),
+  );
+
+  const activeTotal = activeJobs.length + openRequests.length;
+  const cancelledTotal = cancelledJobs.length + cancelledRequests.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Hero
         title="My Jobs"
-        subtitle="Track requests, quotes & bookings"
+        subtitle="Live requests, quotes & bookings"
         bottomPad={18}
         right={
-          <TouchableOpacity
-            onPress={() => nav.push('postJob')}
-            activeOpacity={0.85}
-            style={{ backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 9 }}
-          >
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>+ Post job</Text>
-          </TouchableOpacity>
+          <Row>
+            <TouchableOpacity
+              onPress={loadAll}
+              style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, marginRight: 8 }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>↻</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => nav.push('postJob')}
+              activeOpacity={0.85}
+              style={{ backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 9 }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>+ Post job</Text>
+            </TouchableOpacity>
+          </Row>
         }
       />
 
@@ -178,9 +286,9 @@ export function CustomerMyJobs({ nav }: { nav: Nav }) {
         {/* Summary strip */}
         <Row style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
           {[
-            ['2', 'Active', colors.green],
-            ['2', 'Completed', colors.blue],
-            ['1', 'Cancelled', colors.muted],
+            [String(activeTotal), 'Active', colors.green],
+            [String(completedJobs.length), 'Completed', colors.blue],
+            [String(cancelledTotal), 'Cancelled', colors.muted],
           ].map(([v, l, c], i) => (
             <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
               <Text style={{ color: c, fontSize: 20, fontWeight: '800' }}>{v}</Text>
@@ -193,211 +301,329 @@ export function CustomerMyJobs({ nav }: { nav: Nav }) {
           active={tab}
           onChange={k => setTab(k as any)}
           items={[
-            { key: 'active', label: 'Active', count: 2 },
-            { key: 'completed', label: 'Done', count: 2 },
-            { key: 'cancelled', label: 'Cancelled', count: 1 },
+            { key: 'active', label: 'Active', count: activeTotal },
+            { key: 'completed', label: 'Done', count: completedJobs.length },
+            { key: 'cancelled', label: 'Cancelled', count: cancelledTotal },
           ]}
         />
 
-        <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-          {tab === 'active' && (
-            <>
-              {/* Active Job 1: Quoting */}
-              <TouchableOpacity
-                activeOpacity={0.92}
-                onPress={() => nav.push('jobDetail')}
-                style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}
-              >
-                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <Row style={{ flex: 1, alignItems: 'flex-start' }}>
-                    <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                      <Text style={{ fontSize: 22 }}>🪚</Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Badge text="● 2 QUOTES READY" color={colors.green} />
-                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 6 }}>Fix damaged kitchen cabinet</Text>
-                      <Muted>Carpentry · Bodija · Posted 1h ago</Muted>
-                    </View>
-                  </Row>
-                </Row>
+        {errorMsg && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 16, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>⚠ {errorMsg}</Text>
+            <TouchableOpacity onPress={loadAll} style={{ marginTop: 8 }}>
+              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>↻ Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-                {/* Progress bar */}
-                <View style={{ marginTop: 14 }}>
-                  <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy }}>Stage 2 of 6 · Reviewing quotes</Text>
-                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.green }}>35%</Text>
-                  </Row>
-                  <View style={{ height: 6, borderRadius: 3, backgroundColor: '#E5E7EB' }}>
-                    <View style={{ width: '35%', height: 6, borderRadius: 3, backgroundColor: colors.green }} />
+        {loading && (
+          <ActivityIndicator color={colors.green} style={{ marginVertical: 28 }} />
+        )}
+
+        {!loading && (
+          <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
+            {tab === 'active' && (
+              <>
+                {activeTotal === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 36 }}>🛠️</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      No active jobs or requests
+                    </Text>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      Post a job request to compare transparent quotes from verified Ibadan artisans.
+                    </Muted>
+                    <Btn title="+ Post a job" small style={{ marginTop: 14 }} onPress={() => nav.push('postJob')} />
                   </View>
-                </View>
+                ) : (
+                  <>
+                    {/* Active locked Jobs */}
+                    {activeJobs.map(j => {
+                      const prog = customerJobProgress(j.status);
+                      const bg = slugTint[j.request.category.slug] || '#EEF2FF';
+                      const pendingCO = j.changeOrders.filter(
+                        co => co.status === 'PENDING' && co.proposedById !== session.id,
+                      ).length;
+                      return (
+                        <TouchableOpacity
+                          key={j.id}
+                          activeOpacity={0.92}
+                          onPress={() => nav.push('jobDetail', { jobId: j.id })}
+                          style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}
+                        >
+                          <Row style={{ alignItems: 'flex-start' }}>
+                            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                              <Text style={{ fontSize: 22 }}>{j.request.category.icon || '🛠️'}</Text>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                                <Badge text={prog.badge} color={prog.color} />
+                                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>
+                                  {formatKobo(j.agreedTotalKobo)}
+                                </Text>
+                              </Row>
+                              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 6 }}>
+                                {j.request.title}
+                              </Text>
+                              <Muted>
+                                {j.request.category.name.split('&')[0].trim()} · {j.serviceAddress.area.name}
+                              </Muted>
+                            </View>
+                          </Row>
 
-                {/* Quoting artisans preview */}
-                <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
-                  <Row>
-                    <View style={{ flexDirection: 'row' }}>
-                      <View style={{ borderWidth: 2, borderColor: '#fff', borderRadius: 16 }}><Avatar initials="AO" size={28} /></View>
-                      <View style={{ marginLeft: -8, borderWidth: 2, borderColor: '#fff', borderRadius: 16 }}><Avatar initials="IL" size={28} /></View>
-                    </View>
-                    <View style={{ marginLeft: 8 }}>
-                      <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>₦38,000 – ₦45,000</Text>
-                      <Text style={{ color: colors.muted, fontSize: 11 }}>2 verified artisans quoted</Text>
-                    </View>
-                  </Row>
-                  <View style={{ backgroundColor: colors.green, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}>
-                    <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>Compare →</Text>
+                          {pendingCO > 0 && (
+                            <View style={{ marginTop: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 }}>
+                              <Text style={{ color: '#B45309', fontWeight: '800', fontSize: 11.5 }}>
+                                🔔 {pendingCO} pending change order awaiting your approval
+                              </Text>
+                            </View>
+                          )}
+
+                          <View style={{ marginTop: 12 }}>
+                            <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy }}>{prog.stage}</Text>
+                              <Text style={{ fontSize: 11.5, fontWeight: '800', color: prog.color }}>{prog.pct}</Text>
+                            </Row>
+                            <View style={{ height: 6, borderRadius: 3, backgroundColor: '#E5E7EB' }}>
+                              <View style={{ width: prog.pct as any, height: 6, borderRadius: 3, backgroundColor: prog.color }} />
+                            </View>
+                          </View>
+
+                          <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
+                            <Row style={{ flex: 1, marginRight: 8 }}>
+                              <Avatar
+                                initials={initialsFromName(j.artisan.displayName)}
+                                photoUrl={j.artisan.photoUrl}
+                                size={32}
+                              />
+                              <View style={{ marginLeft: 8, flex: 1 }}>
+                                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5 }} numberOfLines={1}>
+                                  {j.artisan.displayName}
+                                </Text>
+                                <Stars rating={j.artisan.ratingAvg || 5} count={j.artisan.ratingCount || 0} />
+                              </View>
+                            </Row>
+                            <View style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}>
+                              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>
+                                {j.status === 'COMPLETION_SUBMITTED' || pendingCO > 0 ? 'Review →' : 'Track →'}
+                              </Text>
+                            </View>
+                          </Row>
+                        </TouchableOpacity>
+                      );
+                    })}
+
+                    {/* Open Requests awaiting quote selection */}
+                    {openRequests.map(r => {
+                      const bg = slugTint[r.category.slug] || '#FEF3C7';
+                      const hasQuotes = r.quoteCount > 0;
+                      return (
+                        <TouchableOpacity
+                          key={r.id}
+                          activeOpacity={0.92}
+                          onPress={() => nav.push('jobDetail', { requestId: r.id })}
+                          style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}
+                        >
+                          <Row style={{ alignItems: 'flex-start' }}>
+                            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                              <Text style={{ fontSize: 22 }}>{r.category.icon || '🛠️'}</Text>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Badge
+                                text={
+                                  hasQuotes
+                                    ? `● ${r.quoteCount} QUOTE${r.quoteCount === 1 ? '' : 'S'} READY`
+                                    : '⏳ OPEN FOR QUOTES'
+                                }
+                                color={hasQuotes ? colors.green : colors.blue}
+                              />
+                              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 6 }}>
+                                {r.title}
+                              </Text>
+                              <Muted>
+                                {r.category.name.split('&')[0].trim()} · {r.area.name} · Posted {timeAgo(r.createdAt)}
+                              </Muted>
+                            </View>
+                          </Row>
+
+                          <View style={{ marginTop: 12 }}>
+                            <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy }}>
+                                {hasQuotes ? 'Stage 2 of 6 · Reviewing quotes' : 'Stage 1 of 6 · Waiting for quotes'}
+                              </Text>
+                              <Text style={{ fontSize: 11.5, fontWeight: '800', color: hasQuotes ? colors.green : colors.blue }}>
+                                {hasQuotes ? '35%' : '18%'}
+                              </Text>
+                            </Row>
+                            <View style={{ height: 6, borderRadius: 3, backgroundColor: '#E5E7EB' }}>
+                              <View style={{ width: hasQuotes ? '35%' : '18%', height: 6, borderRadius: 3, backgroundColor: hasQuotes ? colors.green : colors.blue }} />
+                            </View>
+                          </View>
+
+                          <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
+                            <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>
+                              {hasQuotes
+                                ? `${r.quoteCount} artisan${r.quoteCount === 1 ? '' : 's'} quoted`
+                                : 'Exact address stays hidden until hired'}
+                            </Text>
+                            <View style={{ backgroundColor: colors.green, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}>
+                              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>
+                                {hasQuotes ? 'Compare →' : 'View →'}
+                              </Text>
+                            </View>
+                          </Row>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </>
+                )}
+              </>
+            )}
+
+            {tab === 'completed' && (
+              <>
+                {completedJobs.length === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 34 }}>✅</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      No completed jobs yet
+                    </Text>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      Once you confirm an artisan's completed work, your job receipt and history appear here.
+                    </Muted>
                   </View>
-                </Row>
-              </TouchableOpacity>
-
-              {/* Active Job 2: Scheduled */}
-              <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
-                <Row style={{ alignItems: 'flex-start' }}>
-                  <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: '#CFFAFE', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                    <Text style={{ fontSize: 22 }}>❄️</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Row style={{ justifyContent: 'space-between' }}>
-                      <Badge text="📅 SCHEDULED" color={colors.blue} />
-                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{naira(18000)}</Text>
-                    </Row>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 6 }}>Service living room AC unit</Text>
-                    <Muted>AC Repair · Thu, 09:00 · Bodija</Muted>
-                  </View>
-                </Row>
-
-                <View style={{ marginTop: 14 }}>
-                  <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy }}>Stage 4 of 6 · Appointment confirmed</Text>
-                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.blue }}>65%</Text>
-                  </Row>
-                  <View style={{ height: 6, borderRadius: 3, backgroundColor: '#E5E7EB' }}>
-                    <View style={{ width: '65%', height: 6, borderRadius: 3, backgroundColor: colors.blue }} />
-                  </View>
-                </View>
-
-                <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
-                  <Row>
-                    <Avatar initials="IL" size={32} />
-                    <View style={{ marginLeft: 8 }}>
-                      <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5 }}>Ibrahim Lawal</Text>
-                      <Stars rating={4.5} count={19} />
-                    </View>
-                  </Row>
-                  <Row>
-                    <TouchableOpacity
-                      onPress={() => nav.push('chat', { who: 'Ibrahim Lawal' })}
-                      style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginRight: 6 }}
-                    >
-                      <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => nav.push('jobDetail')}
-                      style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
-                    >
-                      <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>Track</Text>
-                    </TouchableOpacity>
-                  </Row>
-                </Row>
-              </View>
-            </>
-          )}
-
-          {tab === 'completed' && (
-            <>
-              {[
-                {
-                  id: 'c1',
-                  title: 'Replace socket and wiring',
-                  cat: 'Electrical',
-                  artisan: 'Chukwuemeka Obi',
-                  artisanId: 'a2',
-                  initials: 'CO',
-                  price: 18000,
-                  rating: 5.0,
-                  date: '28 Nov 2026',
-                  note: 'Neat finish, tested all breakers before leaving.',
-                },
-                {
-                  id: 'c2',
-                  title: 'Fix leaking kitchen sink',
-                  cat: 'Plumbing',
-                  artisan: 'Tunde Balogun',
-                  artisanId: 'a3',
-                  initials: 'TB',
-                  price: 12500,
-                  rating: 4.8,
-                  date: '14 Nov 2026',
-                  note: 'Replaced trap and sealed pipe joints cleanly.',
-                },
-              ].map(j => {
-                const m = catMeta[j.cat] || { icon: '🛠️', bg: '#EEF2FF', fg: colors.blue };
-                return (
-                  <View key={j.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
-                    <Row style={{ alignItems: 'flex-start' }}>
-                      <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: m.bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                        <Text style={{ fontSize: 20 }}>{m.icon}</Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Row style={{ justifyContent: 'space-between' }}>
-                          <Badge text="✓ COMPLETED" color={colors.greenDark} />
-                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{naira(j.price)}</Text>
-                        </Row>
-                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 6 }}>{j.title}</Text>
-                        <Muted>{j.cat} · {j.date}</Muted>
-                      </View>
-                    </Row>
-                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 12 }}>
-                      <Row style={{ justifyContent: 'space-between' }}>
-                        <Row>
-                          <Avatar initials={j.initials} size={26} />
-                          <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5, marginLeft: 8 }}>{j.artisan}</Text>
-                        </Row>
-                        <Stars rating={j.rating} />
-                      </Row>
-                      <Text style={{ color: colors.muted, fontSize: 12, marginTop: 5 }}>"{j.note}"</Text>
-                    </View>
-                    <Row style={{ marginTop: 12, justifyContent: 'space-between' }}>
-                      <TouchableOpacity onPress={() => nav.push('artisanDetail', { id: j.artisanId })}>
-                        <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>View profile</Text>
-                      </TouchableOpacity>
+                ) : (
+                  completedJobs.map(j => {
+                    const bg = slugTint[j.request.category.slug] || '#EEF2FF';
+                    return (
                       <TouchableOpacity
-                        onPress={() => nav.push('postJob')}
-                        style={{ backgroundColor: '#EEF2FF', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 7 }}
+                        key={j.id}
+                        activeOpacity={0.92}
+                        onPress={() => nav.push('jobDetail', { jobId: j.id })}
+                        style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}
                       >
-                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12 }}>Book again</Text>
+                        <Row style={{ alignItems: 'flex-start' }}>
+                          <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                            <Text style={{ fontSize: 20 }}>{j.request.category.icon || '🛠️'}</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Row style={{ justifyContent: 'space-between' }}>
+                              <Badge text="✓ COMPLETED" color={colors.greenDark} />
+                              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>
+                                {formatKobo(j.agreedTotalKobo)}
+                              </Text>
+                            </Row>
+                            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 6 }}>
+                              {j.request.title}
+                            </Text>
+                            <Muted>
+                              {j.request.category.name.split('&')[0].trim()} · {j.serviceAddress.area.name}
+                            </Muted>
+                          </View>
+                        </Row>
+                        <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 12 }}>
+                          <Row style={{ justifyContent: 'space-between' }}>
+                            <Row>
+                              <Avatar
+                                initials={initialsFromName(j.artisan.displayName)}
+                                photoUrl={j.artisan.photoUrl}
+                                size={26}
+                              />
+                              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5, marginLeft: 8 }}>
+                                {j.artisan.displayName}
+                              </Text>
+                            </Row>
+                            <Stars rating={j.artisan.ratingAvg || 5} />
+                          </Row>
+                          {j.completionNote ? (
+                            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 5 }} numberOfLines={2}>
+                              "{j.completionNote}"
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Row style={{ marginTop: 12, justifyContent: 'space-between' }}>
+                          <TouchableOpacity onPress={() => nav.push('artisanDetail', { id: j.artisan.id })}>
+                            <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>View profile</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => nav.push('postJob')}
+                            style={{ backgroundColor: '#EEF2FF', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 7 }}
+                          >
+                            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12 }}>Book again</Text>
+                          </TouchableOpacity>
+                        </Row>
                       </TouchableOpacity>
-                    </Row>
-                  </View>
-                );
-              })}
-            </>
-          )}
+                    );
+                  })
+                )}
+              </>
+            )}
 
-          {tab === 'cancelled' && (
-            <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
-              <Row style={{ alignItems: 'flex-start' }}>
-                <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: '#FCE7F3', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                  <Text style={{ fontSize: 20 }}>🎨</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Badge text="CANCELLED" color={colors.muted} />
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 6 }}>Paint guest bedroom</Text>
-                  <Muted>Painting · Bodija · 02 Nov 2026</Muted>
-                </View>
-              </Row>
-              <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 12 }}>
-                <Text style={{ color: colors.muted, fontSize: 12 }}>Cancelled before artisan selection · No fee charged.</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => nav.push('postJob')}
-                style={{ marginTop: 12, borderRadius: 12, borderWidth: 1.5, borderColor: colors.navy, paddingVertical: 10, alignItems: 'center' }}
-              >
-                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>Repost this job</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+            {tab === 'cancelled' && (
+              <>
+                {cancelledTotal === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 34 }}>🗂️</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 8 }}>
+                      No cancelled jobs
+                    </Text>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      Cancelled or expired job requests will appear here if you ever want to repost them.
+                    </Muted>
+                  </View>
+                ) : (
+                  <>
+                    {cancelledJobs.map(j => (
+                      <View key={j.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
+                        <Row style={{ justifyContent: 'space-between' }}>
+                          <Badge text={j.status} color={colors.muted} />
+                          <Text style={{ color: colors.muted, fontWeight: '700', fontSize: 13 }}>
+                            {formatKobo(j.agreedTotalKobo)}
+                          </Text>
+                        </Row>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 6 }}>
+                          {j.request.title}
+                        </Text>
+                        <Muted>{j.request.category.name.split('&')[0].trim()} · {j.serviceAddress.area.name}</Muted>
+                        {j.cancelReason ? (
+                          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 10 }}>
+                            <Text style={{ color: colors.muted, fontSize: 12 }}>Reason: {j.cancelReason}</Text>
+                          </View>
+                        ) : null}
+                        <TouchableOpacity
+                          onPress={() => nav.push('postJob')}
+                          style={{ marginTop: 12, borderRadius: 12, borderWidth: 1.5, borderColor: colors.navy, paddingVertical: 10, alignItems: 'center' }}
+                        >
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>Repost this job</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    {cancelledRequests.map(r => (
+                      <View key={r.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
+                        <Badge text={r.status} color={colors.muted} />
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 6 }}>
+                          {r.title}
+                        </Text>
+                        <Muted>{r.category.name.split('&')[0].trim()} · {r.area.name}</Muted>
+                        <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 10 }}>
+                          <Text style={{ color: colors.muted, fontSize: 12 }}>
+                            {r.cancelReason || 'Closed before artisan selection · No fee charged.'}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={() => nav.push('postJob')}
+                          style={{ marginTop: 12, borderRadius: 12, borderWidth: 1.5, borderColor: colors.navy, paddingVertical: 10, alignItems: 'center' }}
+                        >
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>Repost this job</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -1109,29 +1335,257 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
 }
 
 /* ============================================================
-   3. ARTISAN — MY JOBS
+   3. ARTISAN — MY JOBS (LIVE API)
    ============================================================ */
+
+function artisanTimelineStep(status: string): number {
+  switch (status) {
+    case 'QUOTE_SELECTED':
+    case 'AWAITING_ARTISAN_CONFIRMATION':
+      return 1;
+    case 'CONFIRMED':
+    case 'SCHEDULED':
+      return 2;
+    case 'IN_PROGRESS':
+      return 3;
+    case 'COMPLETION_SUBMITTED':
+      return 4;
+    case 'COMPLETED':
+    case 'CLOSED':
+    case 'CONFIRMED_COMPLETE':
+      return 6;
+    default:
+      return 0;
+  }
+}
 
 export function ArtisanMyJobs({ nav }: { nav: Nav }) {
   const [tab, setTab] = useState<'active' | 'upcoming' | 'completed'>('active');
-  const [step, setStep] = useState(3); // 3 = In progress, 4 = Completion submitted
-  const [changeOpen, setChangeOpen] = useState(false);
-  const [changeSent, setChangeSent] = useState(false);
-  const [changeNote, setChangeNote] = useState('Replace hidden water-damaged back panel (+₦8,000)');
-  const [confirmedIds, setConfirmedIds] = useState<string[]>(['u1']);
+  const [jobs, setJobs] = useState<ApiJob[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
 
-  const pct = step >= 4 ? '82%' : '65%';
+  // Per-job interactive states (completion form & change order form)
+  const [completionNotes, setCompletionNotes] = useState<Record<string, string>>({});
+  const [completionUploads, setCompletionUploads] = useState<
+    Record<string, Array<{ id: string; previewUrl: string }>>
+  >({});
+  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+
+  const [changeOpenFor, setChangeOpenFor] = useState<string | null>(null);
+  const [changeDeltaNaira, setChangeDeltaNaira] = useState('5000');
+  const [changeDesc, setChangeDesc] = useState('');
+  const [changeReason, setChangeReason] = useState('');
+
+  const loadJobs = async (autoPickTab = false) => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await jobsApi.listMine({ limit: 50 });
+      setJobs(res.jobs);
+      if (autoPickTab) {
+        const hasActive = res.jobs.some(j =>
+          ['IN_PROGRESS', 'COMPLETION_SUBMITTED', 'DISPUTED'].includes(j.status),
+        );
+        const hasUpcoming = res.jobs.some(j =>
+          ['QUOTE_SELECTED', 'AWAITING_ARTISAN_CONFIRMATION', 'CONFIRMED', 'SCHEDULED'].includes(
+            j.status,
+          ),
+        );
+        if (!hasActive && hasUpcoming) {
+          setTab('upcoming');
+        }
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load your jobs.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadJobs(true);
+  }, []);
+
+  const replaceJob = (updated: ApiJob) => {
+    setJobs(prev => prev.map(j => (j.id === updated.id ? updated : j)));
+  };
+
+  const handleConfirmSlot = async (job: ApiJob) => {
+    if (busyJobId) return;
+    setBusyJobId(job.id);
+    setErrorMsg(null);
+    try {
+      const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+      const updated = await jobsApi.confirm(job.id, {
+        scheduledAt: job.scheduledAt || tomorrow,
+        note: 'Appointment confirmed by artisan',
+      });
+      replaceJob(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not confirm appointment.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleDeclineSlot = async (job: ApiJob) => {
+    if (busyJobId) return;
+    setBusyJobId(job.id);
+    setErrorMsg(null);
+    try {
+      const updated = await jobsApi.decline(
+        job.id,
+        'Artisan unavailable for this slot',
+      );
+      replaceJob(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not decline booking.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleStartJob = async (job: ApiJob) => {
+    if (busyJobId) return;
+    setBusyJobId(job.id);
+    setErrorMsg(null);
+    try {
+      const updated = await jobsApi.start(job.id, 'Artisan arrived and started work');
+      replaceJob(updated);
+      setTab('active');
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not start job.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleAddCompletionPhoto = async (jobId: string) => {
+    if (uploadingFor) return;
+    setUploadingFor(jobId);
+    setErrorMsg(null);
+    try {
+      const uploaded = await pickAndUploadImage('JOB_COMPLETION');
+      if (uploaded) {
+        setCompletionUploads(prev => ({
+          ...prev,
+          [jobId]: [
+            ...(prev[jobId] ?? []),
+            { id: uploaded.id, previewUrl: uploaded.signedUrl || uploaded.url },
+          ],
+        }));
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not upload completion photo.');
+    } finally {
+      setUploadingFor(null);
+    }
+  };
+
+  const handleSubmitCompletion = async (job: ApiJob) => {
+    if (busyJobId) return;
+    setBusyJobId(job.id);
+    setErrorMsg(null);
+    try {
+      const note =
+        (completionNotes[job.id] || '').trim() ||
+        'All agreed work completed cleanly and tested.';
+      const mediaIds = (completionUploads[job.id] ?? []).map(p => p.id);
+      const updated = await jobsApi.submitCompletion(job.id, {
+        note,
+        completionMediaIds: mediaIds.length > 0 ? mediaIds : undefined,
+      });
+      replaceJob(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not submit completion.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleProposeChangeOrder = async (job: ApiJob) => {
+    if (busyJobId) return;
+    const rawNum = parseInt(changeDeltaNaira.replace(/[^-\d]/g, ''), 10);
+    if (!Number.isFinite(rawNum) || rawNum === 0) {
+      setErrorMsg('Enter a non-zero Naira adjustment amount (e.g. 5000).');
+      return;
+    }
+    if (changeDesc.trim().length < 5) {
+      setErrorMsg('Describe the extra work in at least 5 characters.');
+      return;
+    }
+    setBusyJobId(job.id);
+    setErrorMsg(null);
+    try {
+      const sign = rawNum < 0 ? '-' : '';
+      const deltaKobo = `${sign}${nairaToKoboString(Math.abs(rawNum))}`;
+      await jobsApi.createChangeOrder(job.id, {
+        deltaKobo,
+        description: changeDesc.trim(),
+        reason: changeReason.trim() || undefined,
+      });
+      const refreshed = await jobsApi.getById(job.id);
+      replaceJob(refreshed);
+      setChangeDesc('');
+      setChangeReason('');
+      setChangeOpenFor(null);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not send change order.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleRespondChangeOrder = async (
+    jobId: string,
+    coId: string,
+    decision: 'APPROVE' | 'REJECT',
+  ) => {
+    if (busyJobId) return;
+    setBusyJobId(coId);
+    setErrorMsg(null);
+    try {
+      const res = await jobsApi.respondChangeOrder(coId, decision);
+      replaceJob(res.job);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not respond to change order.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const activeJobs = jobs.filter(j =>
+    ['IN_PROGRESS', 'COMPLETION_SUBMITTED', 'DISPUTED'].includes(j.status),
+  );
+  const upcomingJobs = jobs.filter(j =>
+    [
+      'QUOTE_SELECTED',
+      'AWAITING_ARTISAN_CONFIRMATION',
+      'CONFIRMED',
+      'SCHEDULED',
+    ].includes(j.status),
+  );
+  const doneJobs = jobs.filter(j =>
+    ['COMPLETED', 'CLOSED', 'CONFIRMED_COMPLETE', 'CANCELLED', 'EXPIRED', 'DISPUTE_RESOLVED'].includes(
+      j.status,
+    ),
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Hero
         title="My Jobs"
-        subtitle="Manage active work & upcoming schedule"
+        subtitle="Manage active work & upcoming Ibadan bookings"
         bottomPad={18}
         right={
-          <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 14, paddingHorizontal: 11, paddingVertical: 7 }}>
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>📅 Today</Text>
-          </View>
+          <TouchableOpacity
+            onPress={() => loadJobs(false)}
+            style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 14, paddingHorizontal: 11, paddingVertical: 7 }}
+          >
+            <Text style={{ color: '#86EFAC', fontWeight: '800', fontSize: 12 }}>↻ Refresh</Text>
+          </TouchableOpacity>
         }
       />
 
@@ -1139,9 +1593,9 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
         {/* Stats */}
         <Row style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
           {[
-            ['1', 'Active', colors.green],
-            ['2', 'Upcoming', colors.blue],
-            ['57', 'Completed', colors.navy],
+            [String(activeJobs.length), 'Active', colors.green],
+            [String(upcomingJobs.length), 'Upcoming', colors.blue],
+            [String(doneJobs.length), 'Done', colors.navy],
           ].map(([v, l, c], i) => (
             <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
               <Text style={{ color: c, fontSize: 20, fontWeight: '800' }}>{v}</Text>
@@ -1154,244 +1608,523 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
           active={tab}
           onChange={k => setTab(k as any)}
           items={[
-            { key: 'active', label: 'Active', count: 1 },
-            { key: 'upcoming', label: 'Upcoming', count: 2 },
-            { key: 'completed', label: 'Done', count: 3 },
+            { key: 'active', label: 'Active', count: activeJobs.length },
+            { key: 'upcoming', label: 'Upcoming', count: upcomingJobs.length },
+            { key: 'completed', label: 'Done', count: doneJobs.length },
           ]}
         />
 
-        <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-          {tab === 'active' && (
-            <>
-              <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
-                <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Badge
-                    text={step < 4 ? '● IN PROGRESS' : '⏳ COMPLETION SUBMITTED'}
-                    color={step < 4 ? colors.green : colors.blue}
-                  />
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17 }}>{naira(45000)}</Text>
-                </Row>
+        {errorMsg && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 16, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>⚠ {errorMsg}</Text>
+          </View>
+        )}
 
-                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 18, marginTop: 10 }}>Fix damaged kitchen cabinet</Text>
-                <Muted>Carpentry · Accepted quote v1 · Net est. {naira(40500)}</Muted>
+        {loading && (
+          <ActivityIndicator color={colors.green} style={{ marginVertical: 28 }} />
+        )}
 
-                {/* Progress bar */}
-                <View style={{ marginTop: 14 }}>
-                  <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                    <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>
-                      {step < 4 ? 'Work underway' : 'Waiting for customer confirmation'}
+        {!loading && (
+          <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
+            {tab === 'active' && (
+              <>
+                {activeJobs.length === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 36 }}>🔧</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      No jobs in progress
                     </Text>
-                    <Text style={{ color: colors.green, fontWeight: '800', fontSize: 12 }}>{pct}</Text>
-                  </Row>
-                  <View style={{ height: 7, borderRadius: 4, backgroundColor: '#E5E7EB' }}>
-                    <View style={{ width: pct as any, height: 7, borderRadius: 4, backgroundColor: colors.green }} />
-                  </View>
-                </View>
-
-                {/* Customer + unlocked address */}
-                <View style={{ backgroundColor: '#F8FAFC', borderRadius: 14, padding: 12, marginTop: 14 }}>
-                  <Row style={{ justifyContent: 'space-between' }}>
-                    <Row>
-                      <Avatar initials="TK" size={38} />
-                      <View style={{ marginLeft: 10 }}>
-                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>Tola Kareem</Text>
-                        <Text style={{ color: colors.muted, fontSize: 12 }}>Customer · Phone verified</Text>
-                      </View>
-                    </Row>
-                    <TouchableOpacity
-                      onPress={() => nav.push('chat', { who: 'Tola Kareem' })}
-                      style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
-                    >
-                      <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
-                    </TouchableOpacity>
-                  </Row>
-                  <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
-                    <Text style={{ color: colors.navy, fontSize: 12.5, fontWeight: '700' }}>📍 12 Bodija Estate Road, Ibadan</Text>
-                    <Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>Unlocked because your quote was selected</Text>
-                  </View>
-                </View>
-
-                {/* Timeline */}
-                <View style={{ marginTop: 16 }}>
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginBottom: 10 }}>Job timeline</Text>
-                  <Timeline
-                    steps={[
-                      'Quote selected',
-                      'Appointment confirmed',
-                      'Scheduled (Today, 10:00)',
-                      'In progress',
-                      'Completion submitted',
-                      'Customer confirmed & settled',
-                    ]}
-                    current={step}
-                  />
-                </View>
-
-                {/* Primary actions */}
-                <Row style={{ marginTop: 14 }}>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={() => setStep(4)}
-                    style={{
-                      flex: 1,
-                      backgroundColor: step < 4 ? colors.green : '#E2E8F0',
-                      borderRadius: 14,
-                      paddingVertical: 13,
-                      alignItems: 'center',
-                    }}
-                  >
-                    <Text style={{ color: step < 4 ? '#fff' : colors.muted, fontWeight: '800', fontSize: 14 }}>
-                      {step < 4 ? '✓ Submit completion & photos' : 'Awaiting customer confirmation'}
-                    </Text>
-                  </TouchableOpacity>
-                </Row>
-
-                {/* Scope change order card */}
-                <TouchableOpacity
-                  onPress={() => setChangeOpen(!changeOpen)}
-                  style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', alignItems: 'center' }}
-                >
-                  <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 13 }}>
-                    {changeOpen ? 'Hide scope change form ▲' : 'Need extra work? Request a change order ▾'}
-                  </Text>
-                </TouchableOpacity>
-
-                {changeOpen && (
-                  <View style={{ marginTop: 12, backgroundColor: '#FFFBEB', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#FDE68A' }}>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>Scope / price change request</Text>
-                    <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 2 }}>
-                      Accepted prices are locked. The customer must approve any additions.
-                    </Text>
-                    <TextInput
-                      value={changeNote}
-                      onChangeText={setChangeNote}
-                      multiline
-                      style={{
-                        backgroundColor: '#fff',
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        padding: 10,
-                        marginTop: 8,
-                        color: colors.navy,
-                        fontSize: 12.5,
-                      }}
-                    />
-                    {changeSent ? (
-                      <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 12.5, marginTop: 8 }}>
-                        ✓ Sent to Tola Kareem for approval.
-                      </Text>
-                    ) : (
-                      <TouchableOpacity
-                        onPress={() => setChangeSent(true)}
-                        style={{ backgroundColor: colors.navy, borderRadius: 10, paddingVertical: 9, alignItems: 'center', marginTop: 10 }}
-                      >
-                        <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>Send change order</Text>
-                      </TouchableOpacity>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      {upcomingJobs.length > 0
+                        ? `You have ${upcomingJobs.length} upcoming booking${upcomingJobs.length === 1 ? '' : 's'}. Open Upcoming to confirm and start work.`
+                        : 'Once a customer accepts your quote and you start the job, it will appear here.'}
+                    </Muted>
+                    {upcomingJobs.length > 0 && (
+                      <Btn title="View Upcoming bookings" small style={{ marginTop: 14 }} onPress={() => setTab('upcoming')} />
                     )}
                   </View>
-                )}
-              </View>
-            </>
-          )}
+                ) : (
+                  activeJobs.map(job => {
+                    const stepNum = artisanTimelineStep(job.status);
+                    const pct = job.status === 'COMPLETION_SUBMITTED' ? '85%' : '68%';
+                    const isBusy = busyJobId === job.id;
+                    const uploads = completionUploads[job.id] ?? [];
+                    const isChangeOpen = changeOpenFor === job.id;
 
-          {tab === 'upcoming' && (
-            <>
-              {[
-                {
-                  id: 'u1',
-                  title: 'Install ceiling fan & bracket',
-                  customer: 'Kunle Adewale',
-                  initials: 'KA',
-                  when: 'Fri, 09:00 AM',
-                  area: 'Agodi, Ibadan',
-                  price: 15000,
-                },
-                {
-                  id: 'u2',
-                  title: 'Reinforce 4 dining chairs',
-                  customer: 'Damilola Ojo',
-                  initials: 'DO',
-                  when: 'Mon, 11:00 AM',
-                  area: 'Ring Road, Ibadan',
-                  price: 22000,
-                },
-              ].map(u => {
-                const ok = confirmedIds.includes(u.id);
-                return (
-                  <View key={u.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
-                    <Row style={{ justifyContent: 'space-between' }}>
-                      <Badge text={ok ? '📅 CONFIRMED' : '⏳ CONFIRM SLOT'} color={ok ? colors.blue : colors.warn} />
-                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>{naira(u.price)}</Text>
-                    </Row>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>{u.title}</Text>
-                    <Row style={{ marginTop: 6 }}>
-                      <View style={{ backgroundColor: '#EEF2FF', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6 }}>
-                        <Text style={{ color: colors.blue, fontWeight: '700', fontSize: 11.5 }}>🕒 {u.when}</Text>
-                      </View>
-                      <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}>
-                        <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 11.5 }}>📍 {u.area}</Text>
-                      </View>
-                    </Row>
-                    <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
-                      <Row>
-                        <Avatar initials={u.initials} size={32} />
-                        <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13, marginLeft: 8 }}>{u.customer}</Text>
-                      </Row>
-                      <Row>
-                        <TouchableOpacity
-                          onPress={() => nav.push('chat', { who: u.customer })}
-                          style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8, marginRight: 6 }}
-                        >
-                          <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>💬</Text>
-                        </TouchableOpacity>
-                        {!ok ? (
-                          <TouchableOpacity
-                            onPress={() => setConfirmedIds(prev => [...prev, u.id])}
-                            style={{ backgroundColor: colors.green, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}
-                          >
-                            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>Confirm</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <View style={{ backgroundColor: '#DCFCE7', borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8 }}>
-                            <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 12 }}>Ready ✓</Text>
+                    return (
+                      <View key={job.id} style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
+                        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Badge
+                            text={
+                              job.status === 'IN_PROGRESS'
+                                ? '● IN PROGRESS'
+                                : job.status === 'COMPLETION_SUBMITTED'
+                                ? '⏳ COMPLETION SUBMITTED'
+                                : job.status
+                            }
+                            color={job.status === 'IN_PROGRESS' ? colors.green : colors.blue}
+                          />
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17 }}>
+                            {formatKobo(job.agreedTotalKobo)}
+                          </Text>
+                        </Row>
+
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 18, marginTop: 10 }}>
+                          {job.request.title}
+                        </Text>
+                        <Muted>
+                          {job.request.category.name.split('&')[0].trim()} · Net payout est.{' '}
+                          {formatKobo(job.artisanNetKobo)}
+                        </Muted>
+
+                        {/* Progress bar */}
+                        <View style={{ marginTop: 14 }}>
+                          <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                            <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>
+                              {job.status === 'IN_PROGRESS'
+                                ? 'Work underway'
+                                : 'Waiting for customer confirmation'}
+                            </Text>
+                            <Text style={{ color: colors.green, fontWeight: '800', fontSize: 12 }}>{pct}</Text>
+                          </Row>
+                          <View style={{ height: 7, borderRadius: 4, backgroundColor: '#E5E7EB' }}>
+                            <View style={{ width: pct as any, height: 7, borderRadius: 4, backgroundColor: colors.green }} />
+                          </View>
+                        </View>
+
+                        {/* Customer + UNLOCKED exact service address */}
+                        <View style={{ backgroundColor: '#F8FAFC', borderRadius: 14, padding: 12, marginTop: 14 }}>
+                          <Row style={{ justifyContent: 'space-between' }}>
+                            <Row style={{ flex: 1 }}>
+                              <Avatar
+                                initials={initialsFromName(job.customer.fullName)}
+                                photoUrl={job.customer.photoUrl}
+                                size={38}
+                              />
+                              <View style={{ marginLeft: 10, flex: 1 }}>
+                                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>
+                                  {job.customer.fullName}
+                                </Text>
+                                <Text style={{ color: colors.muted, fontSize: 12 }}>
+                                  Customer{job.customer.contactVerified ? ' · Verified' : ''}
+                                </Text>
+                              </View>
+                            </Row>
+                            <TouchableOpacity
+                              onPress={() => nav.push('chat', { who: job.customer.fullName })}
+                              style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
+                            >
+                              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
+                            </TouchableOpacity>
+                          </Row>
+                          <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+                            <Text style={{ color: colors.navy, fontSize: 12.5, fontWeight: '700' }}>
+                              📍 {job.serviceAddress.addressLine} ({job.serviceAddress.area.name})
+                            </Text>
+                            <Text style={{ color: colors.greenDark, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+                              ✓ Exact service address unlocked after quote selection
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Existing Change Orders on this job */}
+                        {job.changeOrders.length > 0 && (
+                          <View style={{ marginTop: 12 }}>
+                            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12.5, marginBottom: 6 }}>
+                              Change orders ({job.changeOrders.length})
+                            </Text>
+                            {job.changeOrders.map(co => {
+                              const rawDelta = Number(BigInt(co.deltaKobo));
+                              const sign = rawDelta >= 0 ? '+' : '−';
+                              const formattedDelta = `${sign}${formatKobo(String(Math.abs(rawDelta)))}`;
+                              const canRespond =
+                                co.status === 'PENDING' && co.proposedById !== session.id;
+                              return (
+                                <View
+                                  key={co.id}
+                                  style={{ backgroundColor: '#FFFBEB', borderRadius: 12, padding: 10, marginBottom: 6, borderWidth: 1, borderColor: '#FDE68A' }}
+                                >
+                                  <Row style={{ justifyContent: 'space-between' }}>
+                                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>
+                                      {formattedDelta}
+                                    </Text>
+                                    <Badge
+                                      text={co.status}
+                                      color={
+                                        co.status === 'APPROVED'
+                                          ? colors.greenDark
+                                          : co.status === 'REJECTED'
+                                          ? colors.danger
+                                          : colors.warn
+                                      }
+                                    />
+                                  </Row>
+                                  <Text style={{ color: colors.navy, fontSize: 12, marginTop: 3 }}>
+                                    {co.description}
+                                  </Text>
+                                  {canRespond && (
+                                    <Row style={{ marginTop: 8 }}>
+                                      <Btn
+                                        title="Reject"
+                                        kind="outline"
+                                        small
+                                        style={{ flex: 1, marginRight: 8 }}
+                                        onPress={() => handleRespondChangeOrder(job.id, co.id, 'REJECT')}
+                                      />
+                                      <Btn
+                                        title="Approve"
+                                        small
+                                        style={{ flex: 1.2 }}
+                                        onPress={() => handleRespondChangeOrder(job.id, co.id, 'APPROVE')}
+                                      />
+                                    </Row>
+                                  )}
+                                </View>
+                              );
+                            })}
                           </View>
                         )}
-                      </Row>
-                    </Row>
-                  </View>
-                );
-              })}
-            </>
-          )}
 
-          {tab === 'completed' && (
-            <>
-              {[
-                { id: 'd1', title: 'Wardrobe sliding track repair', customer: 'Ngozi E.', gross: 50000, rating: 5.0, date: '26 Nov 2026', review: 'Very neat carpentry work and polite.' },
-                { id: 'd2', title: 'Door lock replacement', customer: 'Kehinde O.', gross: 12000, rating: 5.0, date: '19 Nov 2026', review: 'Arrived on time and finished quickly.' },
-                { id: 'd3', title: 'Floating shelf installation', customer: 'Yemi B.', gross: 28000, rating: 4.5, date: '10 Nov 2026', review: 'Solid mounting and clean walls.' },
-              ].map(d => {
-                const net = Math.round(d.gross * 0.9);
-                return (
-                  <View key={d.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
-                    <Row style={{ justifyContent: 'space-between' }}>
-                      <Badge text="✓ PAID OUT" color={colors.greenDark} />
-                      <Stars rating={d.rating} />
-                    </Row>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 8 }}>{d.title}</Text>
-                    <Muted>{d.customer} · {d.date}</Muted>
-                    <Text style={{ color: colors.muted, fontSize: 12, fontStyle: 'italic', marginTop: 6 }}>"{d.review}"</Text>
-                    <Row style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
-                      <Text style={{ color: colors.muted, fontSize: 12 }}>Gross {naira(d.gross)} · 10% fee</Text>
-                      <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 14 }}>Net {naira(net)}</Text>
-                    </Row>
+                        {/* Timeline */}
+                        <View style={{ marginTop: 16 }}>
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginBottom: 10 }}>
+                            Job timeline
+                          </Text>
+                          <Timeline
+                            steps={[
+                              'Quote selected',
+                              'Appointment confirmed',
+                              'Scheduled',
+                              'In progress',
+                              'Completion submitted',
+                              'Customer confirmed & settled',
+                            ]}
+                            current={stepNum}
+                          />
+                        </View>
+
+                        {/* Completion submission controls (IN_PROGRESS only) */}
+                        {job.status === 'IN_PROGRESS' ? (
+                          <View style={{ marginTop: 14, backgroundColor: '#F8FAFC', borderRadius: 14, padding: 12 }}>
+                            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, marginBottom: 6 }}>
+                              Submit completion & proof photos
+                            </Text>
+                            <TextInput
+                              value={completionNotes[job.id] ?? ''}
+                              onChangeText={v =>
+                                setCompletionNotes(prev => ({ ...prev, [job.id]: v }))
+                              }
+                              placeholder="Summary of completed work (e.g. replaced hinges, aligned doors & cleaned up)"
+                              placeholderTextColor="#94A3B8"
+                              multiline
+                              style={{
+                                backgroundColor: '#fff',
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: colors.border,
+                                padding: 10,
+                                color: colors.navy,
+                                fontSize: 12.5,
+                                marginBottom: 8,
+                              }}
+                            />
+                            <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                              {uploads.map((p, idx) => (
+                                <TouchableOpacity
+                                  key={p.id}
+                                  onPress={() =>
+                                    setCompletionUploads(prev => ({
+                                      ...prev,
+                                      [job.id]: (prev[job.id] ?? []).filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                  style={{ width: 62, height: 62, borderRadius: 12, overflow: 'hidden', marginRight: 8, marginBottom: 6, backgroundColor: '#EEF2FF' }}
+                                >
+                                  <Image
+                                    source={{ uri: resolveMediaUrl(p.previewUrl) || p.previewUrl }}
+                                    style={{ width: '100%', height: '100%' }}
+                                  />
+                                </TouchableOpacity>
+                              ))}
+                              <TouchableOpacity
+                                disabled={uploadingFor === job.id}
+                                onPress={() => handleAddCompletionPhoto(job.id)}
+                                style={{
+                                  height: 62,
+                                  paddingHorizontal: 12,
+                                  borderRadius: 12,
+                                  borderWidth: 1.5,
+                                  borderStyle: 'dashed',
+                                  borderColor: colors.blue,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11.5 }}>
+                                  {uploadingFor === job.id ? 'Uploading…' : '📷 + Add photo'}
+                                </Text>
+                              </TouchableOpacity>
+                            </Row>
+                            <Btn
+                              title={isBusy ? 'Submitting completion…' : '✓ Submit completion & photos'}
+                              onPress={() => handleSubmitCompletion(job)}
+                            />
+                          </View>
+                        ) : (
+                          <View style={{ marginTop: 14, backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12 }}>
+                            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>
+                              ⏳ Awaiting customer confirmation
+                            </Text>
+                            {job.completionNote ? (
+                              <Text style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>
+                                Note sent: "{job.completionNote}"
+                              </Text>
+                            ) : null}
+                            {job.completionMedia.length > 0 && (
+                              <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                                {job.completionMedia.map(m => (
+                                  <View
+                                    key={m.mediaAssetId}
+                                    style={{ width: 64, height: 64, borderRadius: 12, overflow: 'hidden', marginRight: 8, backgroundColor: '#fff' }}
+                                  >
+                                    <Image
+                                      source={{ uri: resolveMediaUrl(m.signedUrl || m.url) || m.url }}
+                                      style={{ width: '100%', height: '100%' }}
+                                    />
+                                  </View>
+                                ))}
+                              </Row>
+                            )}
+                          </View>
+                        )}
+
+                        {/* Scope / price change order form (IN_PROGRESS only) */}
+                        {job.status === 'IN_PROGRESS' && (
+                          <>
+                            <TouchableOpacity
+                              onPress={() => setChangeOpenFor(isChangeOpen ? null : job.id)}
+                              style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', alignItems: 'center' }}
+                            >
+                              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 13 }}>
+                                {isChangeOpen ? 'Hide scope change form ▲' : 'Need extra work? Request a change order ▾'}
+                              </Text>
+                            </TouchableOpacity>
+
+                            {isChangeOpen && (
+                              <View style={{ marginTop: 12, backgroundColor: '#FFFBEB', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#FDE68A' }}>
+                                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>
+                                  Propose scope / price change order
+                                </Text>
+                                <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 2 }}>
+                                  Accepted prices are locked. The customer must approve any additions before the agreed total updates.
+                                </Text>
+
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.navy, marginTop: 8, marginBottom: 4 }}>
+                                  Price adjustment (₦, e.g. 8000 or -2000)
+                                </Text>
+                                <TextInput
+                                  value={changeDeltaNaira}
+                                  onChangeText={setChangeDeltaNaira}
+                                  keyboardType="numbers-and-punctuation"
+                                  style={{ backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 9, color: colors.navy, fontWeight: '800', fontSize: 13 }}
+                                />
+
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.navy, marginTop: 8, marginBottom: 4 }}>
+                                  Extra work description
+                                </Text>
+                                <TextInput
+                                  value={changeDesc}
+                                  onChangeText={setChangeDesc}
+                                  placeholder="e.g. Replace water-damaged wardrobe back panel"
+                                  placeholderTextColor="#94A3B8"
+                                  multiline
+                                  style={{ backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 9, color: colors.navy, fontSize: 12.5 }}
+                                />
+
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.navy, marginTop: 8, marginBottom: 4 }}>
+                                  Reason (optional)
+                                </Text>
+                                <TextInput
+                                  value={changeReason}
+                                  onChangeText={setChangeReason}
+                                  placeholder="e.g. Discovered after removing loose door"
+                                  placeholderTextColor="#94A3B8"
+                                  style={{ backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 9, color: colors.navy, fontSize: 12.5 }}
+                                />
+
+                                <TouchableOpacity
+                                  disabled={isBusy}
+                                  onPress={() => handleProposeChangeOrder(job)}
+                                  style={{ backgroundColor: colors.navy, borderRadius: 10, paddingVertical: 10, alignItems: 'center', marginTop: 10 }}
+                                >
+                                  <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>
+                                    {isBusy ? 'Sending…' : 'Send change order'}
+                                  </Text>
+                                </TouchableOpacity>
+                              </View>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </>
+            )}
+
+            {tab === 'upcoming' && (
+              <>
+                {upcomingJobs.length === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 34 }}>📅</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      No upcoming bookings
+                    </Text>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      Accepted quotes awaiting your appointment confirmation or start will appear here.
+                    </Muted>
                   </View>
-                );
-              })}
-            </>
-          )}
-        </View>
+                ) : (
+                  upcomingJobs.map(job => {
+                    const needsConfirm = job.status === 'AWAITING_ARTISAN_CONFIRMATION';
+                    const isBusy = busyJobId === job.id;
+                    return (
+                      <View key={job.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
+                        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Badge
+                            text={needsConfirm ? '⏳ CONFIRM SLOT' : '📅 SCHEDULED'}
+                            color={needsConfirm ? colors.warn : colors.blue}
+                          />
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>
+                            {formatKobo(job.agreedTotalKobo)}
+                          </Text>
+                        </Row>
+
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                          {job.request.title}
+                        </Text>
+                        <Muted>
+                          {job.request.category.name.split('&')[0].trim()} · Net payout est.{' '}
+                          {formatKobo(job.artisanNetKobo)}
+                        </Muted>
+
+                        {/* Unlocked exact service address */}
+                        <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginTop: 10 }}>
+                          <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5 }}>
+                            📍 {job.serviceAddress.addressLine} ({job.serviceAddress.area.name})
+                          </Text>
+                          <Text style={{ color: colors.greenDark, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
+                            🔓 Exact address unlocked — customer selected your quote
+                          </Text>
+                        </View>
+
+                        <Row style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
+                          <Row style={{ flex: 1, marginRight: 8 }}>
+                            <Avatar
+                              initials={initialsFromName(job.customer.fullName)}
+                              photoUrl={job.customer.photoUrl}
+                              size={32}
+                            />
+                            <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13, marginLeft: 8 }} numberOfLines={1}>
+                              {job.customer.fullName}
+                            </Text>
+                          </Row>
+                          <Row>
+                            {needsConfirm ? (
+                              <>
+                                <TouchableOpacity
+                                  disabled={isBusy}
+                                  onPress={() => handleDeclineSlot(job)}
+                                  style={{ backgroundColor: '#FEF2F2', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginRight: 6 }}
+                                >
+                                  <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12 }}>Decline</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  disabled={isBusy}
+                                  onPress={() => handleConfirmSlot(job)}
+                                  style={{ backgroundColor: colors.green, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}
+                                >
+                                  <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>
+                                    {isBusy ? 'Saving…' : '✓ Confirm'}
+                                  </Text>
+                                </TouchableOpacity>
+                              </>
+                            ) : (
+                              <TouchableOpacity
+                                disabled={isBusy}
+                                onPress={() => handleStartJob(job)}
+                                style={{ backgroundColor: colors.navy, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 }}
+                              >
+                                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>
+                                  {isBusy ? 'Starting…' : '▶ Start job'}
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </Row>
+                        </Row>
+                      </View>
+                    );
+                  })
+                )}
+              </>
+            )}
+
+            {tab === 'completed' && (
+              <>
+                {doneJobs.length === 0 ? (
+                  <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                    <Text style={{ fontSize: 34 }}>🏆</Text>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      No completed jobs yet
+                    </Text>
+                    <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                      Completed jobs confirmed by customers will appear here with your net payout breakdown.
+                    </Muted>
+                  </View>
+                ) : (
+                  doneJobs.map(job => {
+                    const isComplete =
+                      job.status === 'COMPLETED' ||
+                      job.status === 'CLOSED' ||
+                      job.status === 'CONFIRMED_COMPLETE';
+                    return (
+                      <View key={job.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
+                        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Badge
+                            text={isComplete ? '✓ COMPLETED' : job.status}
+                            color={isComplete ? colors.greenDark : colors.muted}
+                          />
+                          <Text style={{ color: colors.muted, fontSize: 11.5 }}>
+                            {timeAgo(job.completedAt || job.updatedAt)}
+                          </Text>
+                        </Row>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginTop: 8 }}>
+                          {job.request.title}
+                        </Text>
+                        <Muted>
+                          {job.customer.fullName} · {job.serviceAddress.area.name}
+                        </Muted>
+                        {job.completionNote ? (
+                          <Text style={{ color: colors.muted, fontSize: 12, fontStyle: 'italic', marginTop: 6 }}>
+                            "{job.completionNote}"
+                          </Text>
+                        ) : null}
+                        <Row style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
+                          <Text style={{ color: colors.muted, fontSize: 12 }}>
+                            Gross {formatKobo(job.agreedTotalKobo)} · 10% fee
+                          </Text>
+                          <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 14 }}>
+                            Net {formatKobo(job.artisanNetKobo)}
+                          </Text>
+                        </Row>
+                      </View>
+                    );
+                  })
+                )}
+              </>
+            )}
+          </View>
+        )}
       </ScrollView>
     </View>
   );

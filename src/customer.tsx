@@ -947,8 +947,10 @@ function jobTimelineStep(status: string): number {
       return 4;
     case 'COMPLETION_SUBMITTED':
       return 5;
+    case 'COMPLETED':
+    case 'CLOSED':
     case 'CONFIRMED_COMPLETE':
-      return 6;
+      return 7;
     default:
       return 1;
   }
@@ -960,6 +962,8 @@ function compactJobBadge(status: string): string {
       return 'AWAITING CONFIRM';
     case 'COMPLETION_SUBMITTED':
       return 'REVIEW WORK';
+    case 'COMPLETED':
+    case 'CLOSED':
     case 'CONFIRMED_COMPLETE':
       return 'COMPLETED';
     default:
@@ -997,6 +1001,7 @@ export function JobDetail({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [jobActionBusy, setJobActionBusy] = useState<string | null>(null);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [disputeReason, setDisputeReason] = useState('Work differs from scope');
   const [disputeSent, setDisputeSent] = useState(false);
@@ -1086,6 +1091,54 @@ export function JobDetail({
       setErrorMsg(e?.message || 'Could not cancel request.');
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleRespondChangeOrder = async (
+    changeOrderId: string,
+    decision: 'APPROVE' | 'REJECT',
+  ) => {
+    if (jobActionBusy) return;
+    setJobActionBusy(changeOrderId);
+    setErrorMsg(null);
+    try {
+      const res = await jobsApi.respondChangeOrder(changeOrderId, decision);
+      setActiveJob(res.job);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not respond to change order.');
+    } finally {
+      setJobActionBusy(null);
+    }
+  };
+
+  const handleConfirmCompletion = async () => {
+    if (!activeJob || jobActionBusy) return;
+    setJobActionBusy('confirm_complete');
+    setErrorMsg(null);
+    try {
+      const updated = await jobsApi.confirmCompletion(
+        activeJob.id,
+        'Customer confirmed job completed satisfactorily',
+      );
+      setActiveJob(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not confirm completion.');
+    } finally {
+      setJobActionBusy(null);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    if (!activeJob || jobActionBusy) return;
+    setJobActionBusy('cancel_job');
+    setErrorMsg(null);
+    try {
+      const updated = await jobsApi.cancel(activeJob.id, 'Cancelled by customer');
+      setActiveJob(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not cancel job.');
+    } finally {
+      setJobActionBusy(null);
     }
   };
 
@@ -1408,6 +1461,140 @@ export function JobDetail({
                 </View>
               </View>
 
+              {/* Change Orders card (approve / reject counter-party proposals) */}
+              {activeJob.changeOrders.length > 0 && (
+                <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 15, marginBottom: 14, borderWidth: 1.5, borderColor: '#FDE68A', ...shadow }}>
+                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14.5, marginBottom: 8 }}>
+                    Scope & Price Change Orders ({activeJob.changeOrders.length})
+                  </Text>
+                  {activeJob.changeOrders.map(co => {
+                    const rawDelta = Number(BigInt(co.deltaKobo));
+                    const sign = rawDelta >= 0 ? '+' : '−';
+                    const formattedDelta = `${sign}${formatKobo(String(Math.abs(rawDelta)))}`;
+                    const canRespond =
+                      co.status === 'PENDING' && co.proposedById !== session.id;
+                    const busy = jobActionBusy === co.id;
+                    return (
+                      <View
+                        key={co.id}
+                        style={{
+                          backgroundColor: '#FFFBEB',
+                          borderRadius: 14,
+                          padding: 12,
+                          marginBottom: 8,
+                          borderWidth: 1,
+                          borderColor: '#FDE68A',
+                        }}
+                      >
+                        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>
+                            {formattedDelta}
+                          </Text>
+                          <Badge
+                            text={co.status}
+                            color={
+                              co.status === 'APPROVED'
+                                ? colors.greenDark
+                                : co.status === 'REJECTED'
+                                ? colors.danger
+                                : colors.warn
+                            }
+                          />
+                        </Row>
+                        <Text style={{ color: colors.navy, fontSize: 13, marginTop: 5 }}>
+                          {co.description}
+                        </Text>
+                        {co.reason ? (
+                          <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 3 }}>
+                            Reason: {co.reason}
+                          </Text>
+                        ) : null}
+                        {canRespond && (
+                          <Row style={{ marginTop: 10 }}>
+                            <Btn
+                              title={busy ? 'Saving…' : 'Reject'}
+                              kind="outline"
+                              small
+                              style={{ flex: 1, marginRight: 8 }}
+                              onPress={() => handleRespondChangeOrder(co.id, 'REJECT')}
+                            />
+                            <Btn
+                              title={busy ? 'Approving…' : `Approve (${formattedDelta})`}
+                              small
+                              style={{ flex: 1.4 }}
+                              onPress={() => handleRespondChangeOrder(co.id, 'APPROVE')}
+                            />
+                          </Row>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+
+              {/* Completion evidence & Customer Confirmation */}
+              {(activeJob.status === 'COMPLETION_SUBMITTED' ||
+                activeJob.status === 'COMPLETED' ||
+                activeJob.status === 'CLOSED') && (
+                <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 15, marginBottom: 14, borderWidth: 1.5, borderColor: activeJob.status === 'COMPLETED' || activeJob.status === 'CLOSED' ? colors.green : colors.blue, ...shadow }}>
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14.5 }}>
+                      {activeJob.status === 'COMPLETED' || activeJob.status === 'CLOSED'
+                        ? '✓ Job Confirmed Complete'
+                        : '📸 Artisan Submitted Completion'}
+                    </Text>
+                    <Badge
+                      text={activeJob.status === 'COMPLETED' || activeJob.status === 'CLOSED' ? 'DONE' : 'ACTION NEEDED'}
+                      color={activeJob.status === 'COMPLETED' || activeJob.status === 'CLOSED' ? colors.greenDark : colors.blue}
+                    />
+                  </Row>
+                  {activeJob.completionNote ? (
+                    <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginBottom: 8 }}>
+                      "{activeJob.completionNote}"
+                    </Text>
+                  ) : null}
+                  {activeJob.completionMedia.length > 0 && (
+                    <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                      {activeJob.completionMedia.map(m => (
+                        <View
+                          key={m.mediaAssetId}
+                          style={{
+                            width: '47%',
+                            height: 105,
+                            marginRight: '3%',
+                            marginBottom: 8,
+                            borderRadius: 14,
+                            overflow: 'hidden',
+                            backgroundColor: '#EEF2FF',
+                          }}
+                        >
+                          <Image
+                            source={{ uri: resolveMediaUrl(m.signedUrl || m.url) || m.url }}
+                            style={{ width: '100%', height: '100%' }}
+                          />
+                        </View>
+                      ))}
+                    </Row>
+                  )}
+                  {activeJob.status === 'COMPLETION_SUBMITTED' ? (
+                    <Btn
+                      title={
+                        jobActionBusy === 'confirm_complete'
+                          ? 'Confirming completion…'
+                          : '✓ Confirm work completed'
+                      }
+                      onPress={handleConfirmCompletion}
+                    />
+                  ) : (
+                    <Btn
+                      title="★ Rate & review artisan"
+                      kind="outline"
+                      onPress={() => nav.push('review')}
+                    />
+                  )}
+                </View>
+              )}
+
               {/* Competing quotes closed indicator */}
               {closedCompetingQuotes.length > 0 && (
                 <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 14, ...shadow }}>
@@ -1479,6 +1666,19 @@ export function JobDetail({
                   onPress={loadData}
                 />
               </Row>
+
+              {['AWAITING_ARTISAN_CONFIRMATION', 'CONFIRMED', 'SCHEDULED'].includes(
+                activeJob.status,
+              ) && (
+                <Btn
+                  title={
+                    jobActionBusy === 'cancel_job' ? 'Cancelling job…' : 'Cancel booking'
+                  }
+                  kind="ghost"
+                  style={{ marginBottom: 6 }}
+                  onPress={handleCancelJob}
+                />
+              )}
 
               {/* Dispute / report accordion */}
               <TouchableOpacity onPress={() => setDisputeOpen(!disputeOpen)} style={{ alignItems: 'center', paddingVertical: 8 }}>

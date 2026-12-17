@@ -6,6 +6,7 @@ import { requests, naira } from './data';
 import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
 import { profilesApi } from './api/profiles';
 import {
+  ApiJob,
   ApiQuote,
   jobsApi,
   nairaToKoboString,
@@ -95,6 +96,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
   const [liveLeads, setLiveLeads] = useState<ApiArtisanMatchingRequest[]>([]);
   const [quotesSentCount, setQuotesSentCount] = useState(0);
   const [activeJobsCount, setActiveJobsCount] = useState(0);
+  const [nextActiveJob, setNextActiveJob] = useState<ApiJob | null>(null);
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
@@ -122,19 +124,21 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
             .catch(() => {});
           jobsApi
             .listMine({ limit: 20 })
-            .then(res =>
-              setActiveJobsCount(
-                res.jobs.filter(
-                  j =>
-                    ![
-                      'CONFIRMED_COMPLETE',
-                      'CANCELLED',
-                      'EXPIRED',
-                      'DISPUTE_RESOLVED',
-                    ].includes(j.status),
-                ).length,
-              ),
-            )
+            .then(res => {
+              const active = res.jobs.filter(
+                j =>
+                  ![
+                    'COMPLETED',
+                    'CLOSED',
+                    'CONFIRMED_COMPLETE',
+                    'CANCELLED',
+                    'EXPIRED',
+                    'DISPUTE_RESOLVED',
+                  ].includes(j.status),
+              );
+              setActiveJobsCount(active.length);
+              setNextActiveJob(active[0] ?? null);
+            })
             .catch(() => {});
         }
       }
@@ -330,22 +334,30 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
           </Row>
         </View>
 
-        {/* Today's schedule mini banner */}
-        <View style={{ marginHorizontal: 20, marginTop: 16, backgroundColor: '#EEF2FF', borderRadius: 18, padding: 14 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11.5 }}>TODAY · 10:00 AM</Text>
-              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 2 }}>Fix damaged kitchen cabinet</Text>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>Tola Kareem · 12 Bodija Estate Rd</Text>
-            </View>
-            <TouchableOpacity
-              onPress={() => nav.push('chat', { who: 'Tola Kareem' })}
-              style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
-            >
-              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
-            </TouchableOpacity>
-          </Row>
-        </View>
+        {/* Live active/upcoming job banner */}
+        {nextActiveJob && (
+          <View style={{ marginHorizontal: 20, marginTop: 16, backgroundColor: '#EEF2FF', borderRadius: 18, padding: 14 }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11.5 }}>
+                  {nextActiveJob.status.replace(/_/g, ' ')}
+                </Text>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 2 }}>
+                  {nextActiveJob.request.title}
+                </Text>
+                <Text style={{ color: colors.muted, fontSize: 12 }}>
+                  {nextActiveJob.customer.fullName} · {nextActiveJob.serviceAddress.addressLine}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => nav.push('chat', { who: nextActiveJob.customer.fullName })}
+                style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
+              >
+                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>
+              </TouchableOpacity>
+            </Row>
+          </View>
+        )}
 
         {/* New matching requests (live from GET /api/v1/requests/matching) */}
         <Row style={{ justifyContent: 'space-between', paddingHorizontal: 20, marginTop: 22, marginBottom: 12 }}>
