@@ -3,6 +3,7 @@ import { ScrollView, View, Text, Switch, TouchableOpacity, TextInput } from 'rea
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { requests, naira } from './data';
+import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
 import { profilesApi } from './api/profiles';
 import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
 import { hydrateProfile, session } from './auth';
@@ -85,6 +86,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
   const [areasText, setAreasText] = useState(
     session.artisanAreas.length > 0 ? session.artisanAreas.join(', ') : 'Ibadan',
   );
+  const [liveLeads, setLiveLeads] = useState<ApiArtisanMatchingRequest[]>([]);
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
@@ -96,6 +98,12 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
         setRejectionReason(prof.artisan.rejectionReason ?? null);
         if (prof.artisan.areas.length > 0) {
           setAreasText(prof.artisan.areas.map(a => a.name).join(', '));
+        }
+        if (prof.artisan.status === 'ACTIVE') {
+          requestsApi
+            .listMatching({ tab: 'new', limit: 5 })
+            .then(r => setLiveLeads(r.requests))
+            .catch(() => {});
         }
       }
     });
@@ -236,9 +244,9 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
         {/* 3-col metrics */}
         <Row style={{ marginTop: 14, marginHorizontal: 20 }}>
           {[
-            ['3', 'New leads', colors.green],
-            ['2', 'Quotes sent', colors.blue],
-            ['1', 'Active job', colors.purple],
+            [String(liveLeads.length), 'New leads', colors.green],
+            ['0', 'Quotes sent', colors.blue],
+            ['0', 'Active job', colors.purple],
           ].map(([v, l, c], i) => (
             <View
               key={l}
@@ -307,15 +315,43 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
           </Row>
         </View>
 
-        {/* New matching requests */}
+        {/* New matching requests (live from GET /api/v1/requests/matching) */}
         <Row style={{ justifyContent: 'space-between', paddingHorizontal: 20, marginTop: 22, marginBottom: 12 }}>
           <Text style={{ color: colors.navy, fontSize: 18, fontWeight: '800' }}>New requests near you</Text>
-          <Badge text={`${requests.length} matching`} color={colors.green} />
+          <Badge text={`${liveLeads.length} matching`} color={colors.green} />
         </Row>
         <View style={{ paddingHorizontal: 20 }}>
-          {requests.map((r, i) => (
-            <ArtisanRequestCard key={r.id} r={{ ...r, urgent: i === 0, photos: i === 0 ? 2 : 1, posted: `${i * 2 + 1}h ago` }} nav={nav} />
-          ))}
+          {!isApproved ? (
+            <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 16, ...shadow }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>
+                🔒 Requests inbox unlocks after approval
+              </Text>
+              <Muted style={{ marginTop: 4 }}>
+                Once an admin approves your artisan profile, matching Ibadan job requests will stream here automatically.
+              </Muted>
+            </View>
+          ) : liveLeads.length === 0 ? (
+            <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 16, ...shadow }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14 }}>
+                No new matching requests right now
+              </Text>
+              <Muted style={{ marginTop: 4 }}>
+                Stay available to receive matching customer leads in {areasText}.
+              </Muted>
+            </View>
+          ) : (
+            liveLeads.map(r => (
+              <ArtisanRequestCard
+                key={r.id}
+                r={r}
+                nav={nav}
+                onSkip={async () => {
+                  await requestsApi.skip(r.id).catch(() => {});
+                  setLiveLeads(prev => prev.filter(x => x.id !== r.id));
+                }}
+              />
+            ))
+          )}
         </View>
       </ScrollView>
     </View>

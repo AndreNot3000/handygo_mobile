@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, TextInput } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
+import { resolveMediaUrl } from './api/media';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
-import { requests as initialRequests, naira } from './data';
+import { naira } from './data';
 import { Avatar, Badge, Btn, Chip, Muted, Row, Stars, Timeline } from './ui';
 
 const shadow: any = {
@@ -393,24 +403,52 @@ export function CustomerMyJobs({ nav }: { nav: Nav }) {
 }
 
 /* ============================================================
-   2. ARTISAN — REQUESTS CARD, INBOX & DETAIL
+   2. ARTISAN — REQUESTS CARD, INBOX & DETAIL (LIVE API)
    ============================================================ */
 
-export type ReqItem = (typeof initialRequests)[number] & {
-  urgent?: boolean;
-  photos?: number;
-  customer?: string;
-  posted?: string;
+const slugTint: Record<string, string> = {
+  carpentry: '#FEF3C7',
+  plumbing: '#DBEAFE',
+  electrical: '#FEF9C3',
+  painting: '#FCE7F3',
+  ac: '#CFFAFE',
+  generator: '#FFEDD5',
+  welding: '#FEE2E2',
+  masonry: '#E7E5E4',
+  tiling: '#E0E7FF',
+  cleaning: '#DCFCE7',
+  mechanic: '#F3E8FF',
+  electronics: '#E0F2FE',
 };
 
-const enrichedRequests: ReqItem[] = [
-  { ...initialRequests[0], urgent: true, photos: 2, customer: 'Tola K.', posted: '1h ago' },
-  { ...initialRequests[1], urgent: false, photos: 3, customer: 'Seyi M.', posted: '3h ago' },
-  { ...initialRequests[2], urgent: false, photos: 1, customer: 'Bimpe A.', posted: '6h ago' },
-];
+const timeAgo = (iso: string) => {
+  const mins = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+};
 
-export function ArtisanRequestCard({ r, nav, onDecline }: { r: ReqItem; nav: Nav; onDecline?: () => void }) {
-  const m = catMeta[r.category] || { icon: '🪚', bg: '#FEF3C7', fg: '#B45309' };
+const expiresLabel = (iso: string | null) => {
+  if (!iso) return 'Open';
+  const hrs = Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 3600000));
+  if (hrs === 0) return 'Expiring soon';
+  if (hrs < 24) return `Expires in ${hrs}h`;
+  return `Expires in ${Math.ceil(hrs / 24)}d`;
+};
+
+export function ArtisanRequestCard({
+  r,
+  nav,
+  onSkip,
+}: {
+  r: ApiArtisanMatchingRequest;
+  nav: Nav;
+  onSkip?: () => void;
+}) {
+  const isUrgent = r.urgency === 'URGENT';
+  const bg = slugTint[r.category.slug] || '#EEF2FF';
+
   return (
     <TouchableOpacity
       activeOpacity={0.92}
@@ -419,53 +457,74 @@ export function ArtisanRequestCard({ r, nav, onDecline }: { r: ReqItem; nav: Nav
     >
       {/* Top row: icon + title + expiry */}
       <Row style={{ alignItems: 'flex-start' }}>
-        <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: m.bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-          <Text style={{ fontSize: 22 }}>{m.icon}</Text>
+        <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+          <Text style={{ fontSize: 22 }}>{r.category.icon || '🛠️'}</Text>
         </View>
         <View style={{ flex: 1 }}>
           <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <Badge
-              text={r.urgent ? `⚡ URGENT · ${r.expires}` : `⏱ ${r.expires}`}
-              color={r.urgent ? colors.danger : colors.warn}
+              text={
+                isUrgent
+                  ? `⚡ URGENT · ${expiresLabel(r.expiresAt)}`
+                  : `⏱ ${expiresLabel(r.expiresAt)}`
+              }
+              color={isUrgent ? colors.danger : colors.warn}
             />
-            <Text style={{ color: colors.muted, fontSize: 11.5 }}>{r.posted || '1h ago'}</Text>
+            <Text style={{ color: colors.muted, fontSize: 11.5 }}>{timeAgo(r.createdAt)}</Text>
           </Row>
           <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 6 }}>{r.title}</Text>
-          <Muted numberOfLines={2} style={{ marginTop: 3 }}>{r.desc}</Muted>
+          <Muted numberOfLines={2} style={{ marginTop: 3 }}>{r.description}</Muted>
         </View>
       </Row>
 
-      {/* Meta chips */}
+      {/* Meta chips (address strictly masked to neighbourhood!) */}
       <Row style={{ marginTop: 12, flexWrap: 'wrap' }}>
         <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
-          <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>📍 {r.area} · {r.distance}</Text>
+          <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>
+            📍 {r.area.name}, {r.area.city}
+          </Text>
         </View>
         <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
-          <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>📅 {r.time}</Text>
+          <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>
+            👤 {r.customer.firstName}
+          </Text>
         </View>
         <View style={{ backgroundColor: '#EEF2FF', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginBottom: 4 }}>
-          <Text style={{ color: colors.blue, fontSize: 11.5, fontWeight: '700' }}>📷 {r.photos ?? 2} photo{(r.photos ?? 2) === 1 ? '' : 's'}</Text>
+          <Text style={{ color: colors.blue, fontSize: 11.5, fontWeight: '700' }}>
+            📷 {r.media.length} photo{r.media.length === 1 ? '' : 's'}
+          </Text>
         </View>
+        {r.isDirectRequest && (
+          <View style={{ backgroundColor: '#DCFCE7', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginLeft: 6, marginBottom: 4 }}>
+            <Text style={{ color: colors.greenDark, fontSize: 11.5, fontWeight: '800' }}>
+              ★ Direct request
+            </Text>
+          </View>
+        )}
       </Row>
 
-      {/* Footer: budget + quote competition + CTA */}
+      {/* Footer: quote competition + Skip / CTA */}
       <Row style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9', justifyContent: 'space-between' }}>
         <View>
-          <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '600' }}>Est. budget</Text>
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{r.budget}</Text>
-          <Text style={{ color: colors.muted, fontSize: 11 }}>{r.quotes} quote{r.quotes === 1 ? '' : 's'} submitted</Text>
+          <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '600' }}>
+            {r.category.name.split('&')[0].trim()}
+          </Text>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>
+            {r.quoteCount} quote{r.quoteCount === 1 ? '' : 's'} submitted
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 11 }}>🔒 Exact address hidden</Text>
         </View>
         <Row>
-          {onDecline && (
+          {onSkip && (
             <TouchableOpacity
-              onPress={onDecline}
+              onPress={onSkip}
               style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 11, paddingVertical: 9, marginRight: 8 }}
             >
               <Text style={{ color: colors.muted, fontWeight: '700', fontSize: 12 }}>Skip</Text>
             </TouchableOpacity>
           )}
           <View style={{ backgroundColor: colors.green, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9 }}>
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>Send quote →</Text>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>View & quote →</Text>
           </View>
         </Row>
       </Row>
@@ -474,33 +533,79 @@ export function ArtisanRequestCard({ r, nav, onDecline }: { r: ReqItem; nav: Nav
 }
 
 export function ArtisanRequests({ nav }: { nav: Nav }) {
-  const [tab, setTab] = useState<'new' | 'quoted' | 'declined'>('new');
-  const [sort, setSort] = useState<'Nearest' | 'Urgent' | 'Least quotes'>('Nearest');
-  const [declinedIds, setDeclinedIds] = useState<string[]>([]);
+  const [tab, setTab] = useState<'new' | 'quoted' | 'skipped'>('new');
+  const [sort, setSort] = useState<'newest' | 'urgent' | 'expiring'>('newest');
+  const [newList, setNewList] = useState<ApiArtisanMatchingRequest[]>([]);
+  const [quotedList, setQuotedList] = useState<ApiArtisanMatchingRequest[]>([]);
+  const [skippedList, setSkippedList] = useState<ApiArtisanMatchingRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const activeNew = enrichedRequests
-    .filter(r => !declinedIds.includes(r.id))
-    .slice()
-    .sort((a, b) =>
-      sort === 'Urgent'
-        ? Number(!!b.urgent) - Number(!!a.urgent)
-        : sort === 'Least quotes'
-        ? a.quotes - b.quotes
-        : parseFloat(a.distance) - parseFloat(b.distance)
-    );
+  const loadAll = async (sortOrder: typeof sort = sort) => {
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      const [newRes, quotedRes, skippedRes] = await Promise.all([
+        requestsApi.listMatching({ tab: 'new', sort: sortOrder }),
+        requestsApi.listMatching({ tab: 'quoted', sort: sortOrder }),
+        requestsApi.listMatching({ tab: 'skipped', sort: sortOrder }),
+      ]);
+      setNewList(newRes.requests);
+      setQuotedList(quotedRes.requests);
+      setSkippedList(skippedRes.requests);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load matching job requests.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const declinedList = enrichedRequests.filter(r => declinedIds.includes(r.id));
+  useEffect(() => {
+    loadAll(sort);
+  }, [sort]);
+
+  const handleSkip = async (item: ApiArtisanMatchingRequest) => {
+    if (busyId) return;
+    setBusyId(item.id);
+    try {
+      await requestsApi.skip(item.id, 'Skipped from inbox');
+      setNewList(prev => prev.filter(x => x.id !== item.id));
+      setSkippedList(prev => [{ ...item, skipped: true }, ...prev]);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not skip request');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRestore = async (item: ApiArtisanMatchingRequest) => {
+    if (busyId) return;
+    setBusyId(item.id);
+    try {
+      await requestsApi.restoreSkipped(item.id);
+      setSkippedList(prev => prev.filter(x => x.id !== item.id));
+      setNewList(prev => [{ ...item, skipped: false }, ...prev]);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not restore request');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Hero
         title="Job Requests"
-        subtitle="Matching carpentry jobs around Ibadan"
+        subtitle="Live matching leads in your Ibadan service areas"
         bottomPad={18}
         right={
-          <View style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 6 }}>
-            <Text style={{ color: '#86EFAC', fontWeight: '800', fontSize: 11.5 }}>● Online</Text>
-          </View>
+          <TouchableOpacity
+            onPress={() => loadAll(sort)}
+            style={{ backgroundColor: 'rgba(29,185,84,0.22)', borderWidth: 1, borderColor: 'rgba(29,185,84,0.6)', borderRadius: 20, paddingHorizontal: 11, paddingVertical: 6 }}
+          >
+            <Text style={{ color: '#86EFAC', fontWeight: '800', fontSize: 11.5 }}>↻ Refresh</Text>
+          </TouchableOpacity>
         }
       />
 
@@ -508,9 +613,9 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
         {/* Stats */}
         <Row style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
           {[
-            [String(activeNew.length), 'New leads', colors.green],
-            ['2', 'Quoted', colors.blue],
-            ['84%', 'Win rate', colors.purple],
+            [String(newList.length), 'New leads', colors.green],
+            [String(quotedList.length), 'Quoted', colors.blue],
+            [String(skippedList.length), 'Skipped', colors.purple],
           ].map(([v, l, c], i) => (
             <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
               <Text style={{ color: c, fontSize: 20, fontWeight: '800' }}>{v}</Text>
@@ -523,17 +628,33 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
           active={tab}
           onChange={k => setTab(k as any)}
           items={[
-            { key: 'new', label: 'New', count: activeNew.length },
-            { key: 'quoted', label: 'Quoted', count: 2 },
-            { key: 'declined', label: 'Skipped', count: declinedList.length + 1 },
+            { key: 'new', label: 'New', count: newList.length },
+            { key: 'quoted', label: 'Quoted', count: quotedList.length },
+            { key: 'skipped', label: 'Skipped', count: skippedList.length },
           ]}
         />
 
-        {tab === 'new' && (
+        {errorMsg && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 16, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>⚠ {errorMsg}</Text>
+          </View>
+        )}
+
+        {loading && (
+          <ActivityIndicator color={colors.green} style={{ marginVertical: 24 }} />
+        )}
+
+        {!loading && tab === 'new' && (
           <>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 4 }}>
-              {(['Nearest', 'Urgent', 'Least quotes'] as const).map(s => (
-                <Chip key={s} label={s} active={sort === s} onPress={() => setSort(s)} />
+              {(
+                [
+                  ['newest', 'Newest'],
+                  ['urgent', 'Urgent first'],
+                  ['expiring', 'Expiring soon'],
+                ] as const
+              ).map(([val, label]) => (
+                <Chip key={val} label={label} active={sort === val} onPress={() => setSort(val)} />
               ))}
             </ScrollView>
 
@@ -544,19 +665,21 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
                 </Text>
               </View>
 
-              {activeNew.length === 0 ? (
+              {newList.length === 0 ? (
                 <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
                   <Text style={{ fontSize: 36 }}>📥</Text>
                   <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>You're all caught up</Text>
-                  <Muted style={{ textAlign: 'center', marginTop: 4 }}>New matching requests in Bodija, Agodi and Ring Road will appear here.</Muted>
+                  <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                    New matching requests in your approved Ibadan categories and service areas will appear here.
+                  </Muted>
                 </View>
               ) : (
-                activeNew.map(r => (
+                newList.map(r => (
                   <ArtisanRequestCard
                     key={r.id}
                     r={r}
                     nav={nav}
-                    onDecline={() => setDeclinedIds(prev => [...prev, r.id])}
+                    onSkip={() => handleSkip(r)}
                   />
                 ))
               )}
@@ -564,94 +687,58 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
           </>
         )}
 
-        {tab === 'quoted' && (
+        {!loading && tab === 'quoted' && (
           <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-            {[
-              {
-                id: 'qt1',
-                title: 'Replace roof fascia boards',
-                area: 'Ring Road · 2.4 km',
-                amount: 120000,
-                version: 'v1',
-                status: 'VIEWED BY CUSTOMER',
-                statusColor: colors.blue,
-                valid: 'Expires in 18h',
-                scope: 'Supply & fit treated timber fascia boards along front gable.',
-              },
-              {
-                id: 'qt2',
-                title: 'Custom TV wall console',
-                area: 'Iyaganku · 2.8 km',
-                amount: 85000,
-                version: 'v2 (revised)',
-                status: 'AWAITING RESPONSE',
-                statusColor: colors.warn,
-                valid: 'Expires in 2d',
-                scope: 'Floating HDF TV unit with LED channel and 3 drawers.',
-              },
-            ].map(qt => (
-              <View key={qt.id} style={{ backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, ...shadow }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Badge text={qt.status} color={qt.statusColor} />
-                  <Text style={{ color: colors.muted, fontSize: 11.5, fontWeight: '700' }}>{qt.version}</Text>
-                </Row>
-                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>{qt.title}</Text>
-                <Muted>📍 {qt.area} · {qt.valid}</Muted>
-                <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 6 }}>{qt.scope}</Text>
-
-                <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginTop: 12 }}>
-                  <Row style={{ justifyContent: 'space-between' }}>
-                    <View>
-                      <Text style={{ color: colors.muted, fontSize: 11 }}>Your quote</Text>
-                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17 }}>{naira(qt.amount)}</Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={{ color: colors.muted, fontSize: 11 }}>Est. net (after 10%)</Text>
-                      <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 15 }}>{naira(Math.round(qt.amount * 0.9))}</Text>
-                    </View>
-                  </Row>
-                </View>
-
-                <Row style={{ marginTop: 12 }}>
-                  <TouchableOpacity
-                    onPress={() => nav.push('quoteForm', { id: 'r1' })}
-                    style={{ flex: 1, borderRadius: 12, borderWidth: 1.5, borderColor: colors.navy, paddingVertical: 9, alignItems: 'center', marginRight: 8 }}
-                  >
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12.5 }}>Revise quote</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => nav.push('chat', { who: 'Customer' })}
-                    style={{ flex: 1, borderRadius: 12, backgroundColor: '#EEF2FF', paddingVertical: 9, alignItems: 'center' }}
-                  >
-                    <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>💬 Message</Text>
-                  </TouchableOpacity>
-                </Row>
+            {quotedList.length === 0 ? (
+              <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                <Text style={{ fontSize: 36 }}>📝</Text>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>No quotes sent yet</Text>
+                <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                  Requests you quote will move here so you can track customer responses.
+                </Muted>
               </View>
-            ))}
+            ) : (
+              quotedList.map(r => (
+                <ArtisanRequestCard key={r.id} r={r} nav={nav} />
+              ))
+            )}
           </View>
         )}
 
-        {tab === 'declined' && (
+        {!loading && tab === 'skipped' && (
           <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-            {declinedList.map(r => (
-              <View key={r.id} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 15, marginBottom: 12, ...shadow }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{r.title}</Text>
-                  <Badge text="SKIPPED" color={colors.muted} />
-                </Row>
-                <Muted style={{ marginTop: 3 }}>{r.area} · {r.budget}</Muted>
-                <TouchableOpacity onPress={() => setDeclinedIds(prev => prev.filter(x => x !== r.id))} style={{ marginTop: 10 }}>
-                  <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>Restore to New →</Text>
-                </TouchableOpacity>
+            {skippedList.length === 0 ? (
+              <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
+                <Text style={{ fontSize: 34 }}>✅</Text>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 6 }}>No skipped requests</Text>
+                <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                  Requests you skip can always be restored from here before they expire.
+                </Muted>
               </View>
-            ))}
-            <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 15, ...shadow }}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>Build security house frame</Text>
-                <Badge text="DECLINED" color={colors.muted} />
-              </Row>
-              <Muted style={{ marginTop: 3 }}>Apata · 11.4 km · Reason: Outside service area</Muted>
-            </View>
+            ) : (
+              skippedList.map(r => (
+                <View key={r.id} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 15, marginBottom: 12, ...shadow }}>
+                  <Row style={{ justifyContent: 'space-between' }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, flex: 1, marginRight: 8 }}>
+                      {r.title}
+                    </Text>
+                    <Badge text="SKIPPED" color={colors.muted} />
+                  </Row>
+                  <Muted style={{ marginTop: 3 }}>
+                    📍 {r.area.name}, {r.area.city} · {r.category.name.split('&')[0].trim()}
+                  </Muted>
+                  <TouchableOpacity
+                    disabled={busyId === r.id}
+                    onPress={() => handleRestore(r)}
+                    style={{ marginTop: 10 }}
+                  >
+                    <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>
+                      {busyId === r.id ? 'Restoring…' : 'Restore to New →'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
           </View>
         )}
       </ScrollView>
@@ -660,12 +747,79 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
 }
 
 export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
-  const r = enrichedRequests.find(x => x.id === id) || enrichedRequests[0];
+  const [req, setReq] = useState<ApiArtisanMatchingRequest | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [skipping, setSkipping] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setErrorMsg(null);
+    requestsApi
+      .getById(id)
+      .then(data => {
+        if (alive) setReq(data as ApiArtisanMatchingRequest);
+      })
+      .catch((e: any) => {
+        if (alive) setErrorMsg(e?.message || 'Could not load job request details.');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  const handleSkip = async () => {
+    if (!req || skipping) return;
+    setSkipping(true);
+    try {
+      await requestsApi.skip(req.id, 'Not interested');
+      nav.pop();
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not skip request');
+      setSkipping(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Hero title="Request Details" onBack={nav.pop} bottomPad={18} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator color={colors.green} size="large" />
+        </View>
+      </View>
+    );
+  }
+
+  if (errorMsg || !req) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Hero title="Request Details" onBack={nav.pop} bottomPad={18} />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={{ color: colors.danger, fontWeight: '800', textAlign: 'center' }}>
+            ⚠ {errorMsg || 'Request not found'}
+          </Text>
+          <Btn title="Back to inbox" kind="outline" style={{ marginTop: 16 }} onPress={nav.pop} />
+        </View>
+      </View>
+    );
+  }
+
+  const isUrgent = req.urgency === 'URGENT';
+  const answerEntries =
+    req.categoryAnswers && typeof req.categoryAnswers === 'object'
+      ? Object.entries(req.categoryAnswers)
+      : [];
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Hero
         title="Request Details"
-        subtitle={`${r.category} · Posted ${r.posted || '1h ago'}`}
+        subtitle={`${req.category.name.split('&')[0].trim()} · Posted ${timeAgo(req.createdAt)}`}
         onBack={nav.pop}
         bottomPad={18}
       />
@@ -674,46 +828,109 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
         {/* Main overview card */}
         <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <Badge text={r.urgent ? `⚡ URGENT · ${r.expires}` : `⏱ ${r.expires}`} color={r.urgent ? colors.danger : colors.warn} />
-            <Badge text={r.budget} color={colors.blue} />
+            <Badge
+              text={
+                isUrgent
+                  ? `⚡ URGENT · ${expiresLabel(req.expiresAt)}`
+                  : `⏱ ${expiresLabel(req.expiresAt)}`
+              }
+              color={isUrgent ? colors.danger : colors.warn}
+            />
+            <Badge text={req.urgency} color={colors.blue} />
           </Row>
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 19, marginTop: 10 }}>{r.title}</Text>
-          <Text style={{ color: colors.muted, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>{r.desc}</Text>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 19, marginTop: 10 }}>
+            {req.title}
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 13.5, lineHeight: 20, marginTop: 6 }}>
+            {req.description}
+          </Text>
 
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, marginTop: 14, marginBottom: 8 }}>Customer photos ({r.photos ?? 2})</Text>
-          <Row>
-            {['🪑', '🚪'].map((e, i) => (
-              <View key={i} style={{ flex: 1, height: 92, marginRight: i === 0 ? 10 : 0, borderRadius: 16, backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 36 }}>{e}</Text>
-                <Text style={{ color: colors.muted, fontSize: 10.5, marginTop: 4 }}>Photo {i + 1}</Text>
-              </View>
-            ))}
-          </Row>
+          {answerEntries.length > 0 && (
+            <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 12.5, marginBottom: 6 }}>
+                Job specifications
+              </Text>
+              {answerEntries.map(([k, v]) => (
+                <Text key={k} style={{ color: colors.muted, fontSize: 12.5, marginBottom: 3 }}>
+                  • <Text style={{ fontWeight: '700', color: colors.navy }}>{k}:</Text>{' '}
+                  {typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v)}
+                </Text>
+              ))}
+            </View>
+          )}
+
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, marginTop: 14, marginBottom: 8 }}>
+            Customer photos ({req.media.length})
+          </Text>
+          {req.media.length === 0 ? (
+            <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12 }}>
+              <Muted>No photos attached to this request.</Muted>
+            </View>
+          ) : (
+            <Row style={{ flexWrap: 'wrap' }}>
+              {req.media.map(m => (
+                <View
+                  key={m.id}
+                  style={{
+                    width: '47%',
+                    height: 110,
+                    marginRight: '3%',
+                    marginBottom: 8,
+                    borderRadius: 16,
+                    overflow: 'hidden',
+                    backgroundColor: '#EEF2FF',
+                  }}
+                >
+                  <Image
+                    source={{ uri: resolveMediaUrl(m.signedUrl || m.url) || m.url }}
+                    style={{ width: '100%', height: '100%' }}
+                  />
+                </View>
+              ))}
+            </Row>
+          )}
         </View>
 
         {/* Location & schedule cards */}
         <View style={{ paddingHorizontal: 20, marginTop: 14 }}>
           <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 15, marginBottom: 12, ...shadow }}>
-            <Text style={{ color: colors.muted, fontSize: 11.5, fontWeight: '700' }}>APPROXIMATE AREA</Text>
-            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 3 }}>📍 {r.area}, Ibadan ({r.distance})</Text>
+            <Text style={{ color: colors.muted, fontSize: 11.5, fontWeight: '700' }}>
+              {req.addressMasked ? 'APPROXIMATE AREA' : 'UNLOCKED SERVICE ADDRESS'}
+            </Text>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 3 }}>
+              📍 {req.addressMasked ? `${req.area.name}, ${req.area.city}` : req.addressLine}
+            </Text>
             <View style={{ backgroundColor: '#F8FAFC', borderRadius: 10, padding: 9, marginTop: 8 }}>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>🔒 Exact street address is shared only after the customer selects your quote.</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>
+                {req.addressMasked
+                  ? '🔒 Exact street address is shared only after the customer selects your quote.'
+                  : '✓ Address unlocked for your accepted booking.'}
+              </Text>
             </View>
           </View>
 
           <Row style={{ marginBottom: 16 }}>
             <View style={{ flex: 1, backgroundColor: '#fff', borderRadius: 18, padding: 14, marginRight: 10, ...shadow }}>
-              <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>PREFERRED TIME</Text>
-              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 4 }}>📅 {r.time}</Text>
+              <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>CUSTOMER</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 4 }}>
+                👤 {req.customer?.firstName || 'Customer'}
+              </Text>
             </View>
             <View style={{ flex: 1, backgroundColor: '#fff', borderRadius: 18, padding: 14, ...shadow }}>
               <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>COMPETITION</Text>
-              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 4 }}>📝 {r.quotes} quote{r.quotes === 1 ? '' : 's'}</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginTop: 4 }}>
+                📝 {req.quoteCount} quote{req.quoteCount === 1 ? '' : 's'}
+              </Text>
             </View>
           </Row>
 
-          <Btn title="Submit a quotation" onPress={() => nav.push('quoteForm', { id: r.id })} />
-          <Btn title="Not interested" kind="ghost" style={{ marginTop: 6 }} onPress={nav.pop} />
+          <Btn title="Submit a quotation" onPress={() => nav.push('quoteForm', { id: req.id })} />
+          <Btn
+            title={skipping ? 'Skipping…' : 'Skip / Not interested'}
+            kind="ghost"
+            style={{ marginTop: 6 }}
+            onPress={handleSkip}
+          />
         </View>
       </ScrollView>
     </View>

@@ -11,9 +11,11 @@ import {
 import {
   ApiPublicArtisan,
   discoveryApi,
+  requestsApi,
   savedArtisansStore,
 } from './api/discovery';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
+import { ApiCategory, ApiServiceArea, taxonomyApi } from './api/profiles';
 import { session } from './auth';
 import { Nav } from './nav';
 import { colors } from './theme';
@@ -381,41 +383,154 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
    2. POST A JOB (4-STEP WIZARD)
    ============================================================ */
 
-export function PostJob({ nav }: { nav: Nav }) {
+export function PostJob({
+  nav,
+  params,
+}: {
+  nav: Nav;
+  params?: { targetArtisanId?: string; targetArtisanName?: string; categoryId?: string };
+}) {
   const [step, setStep] = useState(0);
-  const [catId, setCatId] = useState('carpentry');
-  const [title, setTitle] = useState('Fix damaged kitchen cabinet');
-  const [desc, setDesc] = useState('Two cabinet doors have come off their hinges and the base board is swollen from water.');
-  const [address, setAddress] = useState('12 Bodija Estate Road, Ibadan');
-  const [mode, setMode] = useState('Urgent');
-  const [when, setWhen] = useState('Tomorrow, morning');
-  const [dispatch, setDispatch] = useState<'match' | 'direct'>('match');
-  const [photos, setPhotos] = useState<string[]>([]);
+  const [allCats, setAllCats] = useState<ApiCategory[]>([]);
+  const [allAreas, setAllAreas] = useState<ApiServiceArea[]>([]);
+  const [loadingTax, setLoadingTax] = useState(true);
+  const [catId, setCatId] = useState<string>(params?.categoryId || '');
+  const [areaId, setAreaId] = useState<string>(session.preferredAreaId || '');
+  const [title, setTitle] = useState('');
+  const [desc, setDesc] = useState('');
+  const [answers, setAnswers] = useState<Record<string, any>>({});
+  const [address, setAddress] = useState('');
+  const [urgency, setUrgency] = useState<'URGENT' | 'SOON' | 'FLEXIBLE'>('URGENT');
+  const [dispatch, setDispatch] = useState<'match' | 'direct'>(
+    params?.targetArtisanId ? 'direct' : 'match',
+  );
+  const [photos, setPhotos] = useState<Array<{ id: string; previewUrl: string }>>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      taxonomyApi.getCategories(),
+      taxonomyApi.getServiceAreas('Ibadan'),
+    ])
+      .then(([cats, areas]) => {
+        if (!alive) return;
+        setAllCats(cats);
+        setAllAreas(areas);
+        if (!params?.categoryId && cats.length > 0) {
+          setCatId(cats[0].id);
+        }
+        if (!session.preferredAreaId && areas.length > 0) {
+          const bodija = areas.find(a => a.slug === 'bodija') ?? areas[0];
+          setAreaId(bodija.id);
+        }
+      })
+      .catch((e: any) => {
+        if (alive) setErrorMsg(e?.message || 'Could not load categories and Ibadan areas.');
+      })
+      .finally(() => {
+        if (alive) setLoadingTax(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleAddJobPhoto = async () => {
-    setPhotoError(null);
+    setErrorMsg(null);
     setUploadingPhoto(true);
     try {
       const uploaded = await pickAndUploadImage('JOB_REQUEST');
-      if (uploaded) setPhotos(prev => [...prev, uploaded.signedUrl || uploaded.url]);
+      if (uploaded) {
+        setPhotos(prev => [
+          ...prev,
+          { id: uploaded.id, previewUrl: uploaded.signedUrl || uploaded.url },
+        ]);
+      }
     } catch (e: any) {
-      setPhotoError(e?.message || 'Could not upload photo');
+      setErrorMsg(e?.message || 'Could not upload photo');
     } finally {
       setUploadingPhoto(false);
     }
   };
 
   const steps = ['Service', 'Details', 'Location', 'Review'];
-  const catObj = categories.find(c => c.id === catId) || categories[0];
+  const catObj = allCats.find(c => c.id === catId) || allCats[0];
+  const areaObj = allAreas.find(a => a.id === areaId) || allAreas[0];
+
+  const validateAndAdvance = () => {
+    setErrorMsg(null);
+    if (step === 0 && !catId) {
+      setErrorMsg('Please choose a service category.');
+      return;
+    }
+    if (step === 1) {
+      if (title.trim().length < 5) {
+        setErrorMsg('Job title must be at least 5 characters.');
+        return;
+      }
+      if (desc.trim().length < 10) {
+        setErrorMsg('Please describe the work in at least 10 characters.');
+        return;
+      }
+    }
+    if (step === 2) {
+      if (!areaId) {
+        setErrorMsg('Please choose your Ibadan neighbourhood.');
+        return;
+      }
+      if (address.trim().length < 5) {
+        setErrorMsg('Please enter your street address (kept private until you select an artisan).');
+        return;
+      }
+    }
+    setStep(step + 1);
+  };
+
+  const publishRequest = async () => {
+    if (submitting) return;
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const cleanAnswers = Object.fromEntries(
+        Object.entries(answers).filter(([, v]) => v !== '' && v !== undefined && v !== null),
+      );
+      await requestsApi.create({
+        categoryId: catId,
+        areaId,
+        title: title.trim(),
+        description: desc.trim(),
+        urgency,
+        addressLine: address.trim(),
+        ...(areaObj?.lat != null && areaObj?.lng != null
+          ? { lat: areaObj.lat, lng: areaObj.lng }
+          : {}),
+        ...(dispatch === 'direct' && params?.targetArtisanId
+          ? { targetArtisanId: params.targetArtisanId }
+          : {}),
+        ...(Object.keys(cleanAnswers).length > 0 ? { categoryAnswers: cleanAnswers } : {}),
+        ...(photos.length > 0 ? { mediaAssetIds: photos.map(p => p.id) } : {}),
+      });
+      nav.reset('customerTabs');
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not publish job request. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <CurvedHero
         title="Post a Job"
         subtitle={`Step ${step + 1} of 4 · ${steps[step]}`}
-        onBack={() => (step > 0 ? setStep(step - 1) : nav.pop())}
+        onBack={() => {
+          setErrorMsg(null);
+          if (step > 0) setStep(step - 1);
+          else nav.pop();
+        }}
         bottomPad={18}
       >
         <Row style={{ marginTop: 14 }}>
@@ -430,18 +545,29 @@ export function PostJob({ nav }: { nav: Nav }) {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
         <View style={{ paddingHorizontal: 20 }}>
-          {step === 0 && (
+          {errorMsg && (
+            <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 14, padding: 12, marginBottom: 12 }}>
+              <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: '700' }}>⚠ {errorMsg}</Text>
+            </View>
+          )}
+
+          {loadingTax && <ActivityIndicator color={colors.green} style={{ marginVertical: 20 }} />}
+
+          {!loadingTax && step === 0 && (
             <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, ...shadow }}>
               <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 4 }}>What service do you need?</Text>
-              <Muted style={{ marginBottom: 14 }}>Pick the closest category so we match the right artisans.</Muted>
+              <Muted style={{ marginBottom: 14 }}>Pick the closest category so we match approved artisans.</Muted>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4 }}>
-                {categories.slice(0, 8).map(c => {
+                {allCats.map(c => {
                   const sel = c.id === catId;
                   return (
                     <TouchableOpacity
                       key={c.id}
                       activeOpacity={0.85}
-                      onPress={() => setCatId(c.id)}
+                      onPress={() => {
+                        setCatId(c.id);
+                        setAnswers({});
+                      }}
                       style={{
                         width: '25%',
                         alignItems: 'center',
@@ -453,16 +579,27 @@ export function PostJob({ nav }: { nav: Nav }) {
                           width: 60,
                           height: 60,
                           borderRadius: 18,
-                          backgroundColor: sel ? colors.navy : tint[c.id] || '#EEF2FF',
+                          backgroundColor: sel ? colors.navy : tint[c.slug] || '#EEF2FF',
                           borderWidth: sel ? 2.5 : 0,
                           borderColor: colors.green,
                           alignItems: 'center',
                           justifyContent: 'center',
                         }}
                       >
-                        <Text style={{ fontSize: 26 }}>{c.icon}</Text>
+                        <Text style={{ fontSize: 26 }}>{c.icon || '🛠️'}</Text>
                       </View>
-                      <Text style={{ fontSize: 11, fontWeight: sel ? '800' : '600', color: sel ? colors.greenDark : colors.navy, marginTop: 5 }}>{c.name}</Text>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: sel ? '800' : '600',
+                          color: sel ? colors.greenDark : colors.navy,
+                          marginTop: 5,
+                          textAlign: 'center',
+                        }}
+                        numberOfLines={1}
+                      >
+                        {c.name.split('&')[0].trim()}
+                      </Text>
                     </TouchableOpacity>
                   );
                 })}
@@ -477,28 +614,78 @@ export function PostJob({ nav }: { nav: Nav }) {
               <TextInput
                 value={title}
                 onChangeText={setTitle}
+                placeholder="e.g. Fix damaged kitchen cabinet doors"
+                placeholderTextColor="#9CA3AF"
                 style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 12, color: colors.navy, fontWeight: '600', marginBottom: 12 }}
               />
               <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Details & symptoms</Text>
               <TextInput
                 value={desc}
                 onChangeText={setDesc}
+                placeholder="Explain what needs fixing, approximate size, or materials needed…"
+                placeholderTextColor="#9CA3AF"
                 multiline
                 style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 12, minHeight: 84, color: colors.navy, marginBottom: 14 }}
               />
-              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 4 }}>Photos (helps artisans quote accurately)</Text>
-              <Muted style={{ fontSize: 11.5, marginBottom: 10 }}>Avoid including people, IDs, or private documents in photos.</Muted>
-              {photoError && (
-                <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700', marginBottom: 8 }}>⚠ {photoError}</Text>
+
+              {/* Dynamic structured CategoryQuestion inputs from PostgreSQL */}
+              {(catObj?.questions ?? []).length > 0 && (
+                <View style={{ marginBottom: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: colors.navy, marginBottom: 8 }}>
+                    {catObj?.name.split('&')[0].trim()} details (optional)
+                  </Text>
+                  {(catObj?.questions ?? []).map(q => (
+                    <View key={q.id} style={{ marginBottom: 10 }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>
+                        {q.label}
+                      </Text>
+                      {q.inputType === 'SELECT' && Array.isArray(q.options) ? (
+                        <Row style={{ flexWrap: 'wrap' }}>
+                          {q.options.map(opt => (
+                            <View key={opt} style={{ marginBottom: 6 }}>
+                              <Chip
+                                label={opt}
+                                active={answers[q.fieldKey] === opt}
+                                onPress={() => setAnswers(prev => ({ ...prev, [q.fieldKey]: opt }))}
+                              />
+                            </View>
+                          ))}
+                        </Row>
+                      ) : q.inputType === 'BOOLEAN' ? (
+                        <Row>
+                          {(['Yes', 'No'] as const).map(opt => (
+                            <Chip
+                              key={opt}
+                              label={opt}
+                              active={answers[q.fieldKey] === (opt === 'Yes')}
+                              onPress={() => setAnswers(prev => ({ ...prev, [q.fieldKey]: opt === 'Yes' }))}
+                            />
+                          ))}
+                        </Row>
+                      ) : (
+                        <TextInput
+                          value={String(answers[q.fieldKey] ?? '')}
+                          onChangeText={v => setAnswers(prev => ({ ...prev, [q.fieldKey]: v }))}
+                          placeholder={q.description || 'Enter details'}
+                          placeholderTextColor="#9CA3AF"
+                          style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 10, color: colors.navy }}
+                        />
+                      )}
+                    </View>
+                  ))}
+                </View>
               )}
+
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 4 }}>Private job photos (optional)</Text>
+              <Muted style={{ fontSize: 11.5, marginBottom: 10 }}>Only matched approved artisans can view these photos. EXIF GPS is stripped automatically.</Muted>
               <Row style={{ flexWrap: 'wrap' }}>
-                {photos.map((url, i) => (
+                {photos.map((p, i) => (
                   <TouchableOpacity
-                    key={url + i}
+                    key={p.id}
                     onPress={() => setPhotos(prev => prev.filter((_, idx) => idx !== i))}
                     style={{ width: 82, height: 82, marginRight: 10, marginBottom: 8, borderRadius: 16, overflow: 'hidden', backgroundColor: '#EEF2FF' }}
                   >
-                    <Image source={{ uri: resolveMediaUrl(url) || url }} style={{ width: '100%', height: '100%' }} />
+                    <Image source={{ uri: resolveMediaUrl(p.previewUrl) || p.previewUrl }} style={{ width: '100%', height: '100%' }} />
                     <View style={{ position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(11,26,87,0.75)', borderRadius: 9, width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
                       <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>✕</Text>
                     </View>
@@ -523,39 +710,41 @@ export function PostJob({ nav }: { nav: Nav }) {
           {step === 2 && (
             <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, ...shadow }}>
               <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginBottom: 12 }}>Location & timing</Text>
-              {/* Styled map card */}
-              <View style={{ height: 136, borderRadius: 18, backgroundColor: '#DBEAFE', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
-                <View style={{ position: 'absolute', width: 140, height: 140, borderRadius: 70, borderWidth: 1.5, borderColor: 'rgba(37,99,235,0.22)' }} />
-                <View style={{ position: 'absolute', width: 84, height: 84, borderRadius: 42, backgroundColor: 'rgba(29,185,84,0.18)' }} />
-                <Text style={{ fontSize: 34 }}>📍</Text>
-                <View style={{ backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginTop: 4 }}>
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 11.5 }}>Bodija, Ibadan</Text>
-                </View>
-              </View>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 8 }}>Ibadan neighbourhood</Text>
+              <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                {allAreas.map(a => (
+                  <View key={a.id} style={{ marginBottom: 6 }}>
+                    <Chip label={a.name} active={areaId === a.id} onPress={() => setAreaId(a.id)} />
+                  </View>
+                ))}
+              </Row>
 
-              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Service address</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Exact service address</Text>
               <TextInput
                 value={address}
                 onChangeText={setAddress}
+                placeholder="e.g. 12 Old Bodija Estate Road, Ibadan"
+                placeholderTextColor="#9CA3AF"
                 style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, marginBottom: 10 }}
               />
               <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginBottom: 14 }}>
                 <Text style={{ color: colors.greenDark, fontSize: 11.5, fontWeight: '700' }}>
-                  🔒 Privacy: Artisans only see "Bodija" until you select one.
+                  🔒 Privacy: Artisans only see "{areaObj?.name || 'your neighbourhood'}" until you accept a quote.
                 </Text>
               </View>
 
               <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 6 }}>Urgency</Text>
-              <Row style={{ marginBottom: 12 }}>
-                {['Urgent', 'Scheduled', 'Exploratory'].map(m => <Chip key={m} label={m} active={mode === m} onPress={() => setMode(m)} />)}
+              <Row style={{ marginBottom: 4 }}>
+                {(
+                  [
+                    ['URGENT', 'Urgent'],
+                    ['SOON', 'This week'],
+                    ['FLEXIBLE', 'Flexible'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <Chip key={val} label={label} active={urgency === val} onPress={() => setUrgency(val)} />
+                ))}
               </Row>
-
-              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.navy, marginBottom: 5 }}>Preferred time</Text>
-              <TextInput
-                value={when}
-                onChangeText={setWhen}
-                style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy }}
-              />
             </View>
           )}
 
@@ -563,18 +752,18 @@ export function PostJob({ nav }: { nav: Nav }) {
             <>
               <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
                 <Row>
-                  <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: tint[catId] || '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                    <Text style={{ fontSize: 24 }}>{catObj.icon}</Text>
+                  <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: tint[catObj?.slug || ''] || '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                    <Text style={{ fontSize: 24 }}>{catObj?.icon || '🛠️'}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Badge text={mode.toUpperCase()} color={colors.green} />
+                    <Badge text={urgency} color={urgency === 'URGENT' ? colors.danger : colors.green} />
                     <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 4 }}>{title}</Text>
-                    <Muted>{catObj.name} · Bodija · {when}</Muted>
+                    <Muted>{catObj?.name} · {areaObj?.name}, Ibadan</Muted>
                   </View>
                 </Row>
                 <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 10 }}>{desc}</Text>
-                <Row style={{ marginTop: 10 }}>
-                  <Badge text="📷 2 photos" color={colors.blue} />
+                <Row style={{ marginTop: 10, flexWrap: 'wrap' }}>
+                  <Badge text={`📷 ${photos.length} photo${photos.length === 1 ? '' : 's'}`} color={colors.blue} />
                   <View style={{ width: 8 }} />
                   <Badge text="🔒 Address hidden until hired" color={colors.purple} />
                 </Row>
@@ -582,8 +771,20 @@ export function PostJob({ nav }: { nav: Nav }) {
 
               <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 8 }}>Who should receive this request?</Text>
               {[
-                { key: 'match', title: 'Matching artisans nearby (up to 5)', sub: `Verified ${catObj.name.toLowerCase()} specialists serving Bodija.` },
-                { key: 'direct', title: 'Only artisans I pick manually', sub: 'Choose specific providers from Explore.' },
+                {
+                  key: 'match',
+                  title: 'Matching artisans nearby (up to 5 quotes)',
+                  sub: `Approved ${catObj?.name.split('&')[0].trim().toLowerCase() || 'service'} specialists serving ${areaObj?.name || 'your area'}.`,
+                },
+                ...(params?.targetArtisanId
+                  ? [
+                      {
+                        key: 'direct',
+                        title: `Direct to ${params.targetArtisanName || 'selected artisan'}`,
+                        sub: 'Only this artisan will receive and quote your request.',
+                      },
+                    ]
+                  : []),
               ].map(opt => {
                 const act = dispatch === opt.key;
                 return (
@@ -616,11 +817,27 @@ export function PostJob({ nav }: { nav: Nav }) {
           )}
 
           <Row style={{ marginTop: 16 }}>
-            {step > 0 && <Btn title="Back" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => setStep(step - 1)} />}
+            {step > 0 && (
+              <Btn
+                title="Back"
+                kind="outline"
+                style={{ flex: 1, marginRight: 10 }}
+                onPress={() => {
+                  setErrorMsg(null);
+                  setStep(step - 1);
+                }}
+              />
+            )}
             <Btn
-              title={step === 3 ? 'Publish job request' : 'Continue →'}
-              style={{ flex: 2 }}
-              onPress={() => (step === 3 ? nav.reset('customerTabs') : setStep(step + 1))}
+              title={
+                step === 3
+                  ? submitting
+                    ? 'Publishing…'
+                    : 'Publish job request'
+                  : 'Continue →'
+              }
+              style={{ flex: 2, opacity: submitting ? 0.6 : 1 }}
+              onPress={() => (step === 3 ? publishRequest() : validateAndAdvance())}
             />
           </Row>
         </View>
