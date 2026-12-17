@@ -5,6 +5,12 @@ import { colors, radius } from './theme';
 import { requests, naira } from './data';
 import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
 import { profilesApi } from './api/profiles';
+import {
+  ApiQuote,
+  jobsApi,
+  nairaToKoboString,
+  quotesApi,
+} from './api/quotes';
 import { Avatar, Badge, Btn, Chip, Muted, Row } from './ui';
 import { hydrateProfile, session } from './auth';
 import { ArtisanRequestCard } from './jobs';
@@ -87,6 +93,8 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
     session.artisanAreas.length > 0 ? session.artisanAreas.join(', ') : 'Ibadan',
   );
   const [liveLeads, setLiveLeads] = useState<ApiArtisanMatchingRequest[]>([]);
+  const [quotesSentCount, setQuotesSentCount] = useState(0);
+  const [activeJobsCount, setActiveJobsCount] = useState(0);
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
@@ -103,6 +111,30 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
           requestsApi
             .listMatching({ tab: 'new', limit: 5 })
             .then(r => setLiveLeads(r.requests))
+            .catch(() => {});
+          quotesApi
+            .listMine()
+            .then(qs =>
+              setQuotesSentCount(
+                qs.filter(q => q.status !== 'WITHDRAWN').length,
+              ),
+            )
+            .catch(() => {});
+          jobsApi
+            .listMine({ limit: 20 })
+            .then(res =>
+              setActiveJobsCount(
+                res.jobs.filter(
+                  j =>
+                    ![
+                      'CONFIRMED_COMPLETE',
+                      'CANCELLED',
+                      'EXPIRED',
+                      'DISPUTE_RESOLVED',
+                    ].includes(j.status),
+                ).length,
+              ),
+            )
             .catch(() => {});
         }
       }
@@ -245,8 +277,8 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
         <Row style={{ marginTop: 14, marginHorizontal: 20 }}>
           {[
             [String(liveLeads.length), 'New leads', colors.green],
-            ['0', 'Quotes sent', colors.blue],
-            ['0', 'Active job', colors.purple],
+            [String(quotesSentCount), 'Quotes sent', colors.blue],
+            [String(activeJobsCount), 'Active job', colors.purple],
           ].map(([v, l, c], i) => (
             <View
               key={l}
@@ -358,38 +390,184 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
   );
 }
 
-export function QuoteForm({ nav }: { nav: Nav }) {
-  const [labour, setLabour] = useState('25000');
-  const [materials, setMaterials] = useState('20000');
-  const [scope, setScope] = useState('Re-hang 2 doors, replace water-damaged base board, sand and varnish.');
-  const [exclusions, setExclusions] = useState('New cabinet handles');
-  const [inspect, setInspect] = useState(false);
-  const [inspectFee, setInspectFee] = useState('3000');
-  const [duration, setDuration] = useState('2 days');
+export interface QuoteFormParams {
+  requestId?: string;
+  id?: string;
+  quoteId?: string;
+  requestTitle?: string;
+  areaName?: string;
+  existingQuote?: ApiQuote;
+}
+
+function koboToNairaInput(kobo?: string | null): string {
+  if (!kobo) return '0';
+  try {
+    return String(Math.round(Number(BigInt(kobo)) / 100));
+  } catch {
+    return '0';
+  }
+}
+
+function daysToChip(days?: number | null): string {
+  if (!days || days <= 1) return '1 day';
+  if (days === 2) return '2 days';
+  return '3–5 days';
+}
+
+function chipToDays(chip: string): number {
+  if (chip === 'Same day' || chip === '1 day') return 1;
+  if (chip === '2 days') return 2;
+  return 4;
+}
+
+function chipToValidHours(chip: string): number {
+  if (chip === '24 hours') return 24;
+  if (chip === '5 days') return 120;
+  return 48;
+}
+
+function chipToStartIso(chip: string): string {
+  const now = new Date();
+  const daysAhead = chip.startsWith('Tomorrow') ? 1 : chip.startsWith('In 2') ? 2 : 3;
+  const hour = chip.includes('14:00') ? 14 : chip.includes('09:00') ? 9 : 10;
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead, hour, 0, 0);
+  return d.toISOString();
+}
+
+export function QuoteForm({ nav, params }: { nav: Nav; params?: QuoteFormParams }) {
+  const existing = params?.existingQuote;
+  const latest = existing?.latestVersion ?? null;
+  const isRevision = Boolean(existing?.id || params?.quoteId);
+  const requestId = params?.requestId || params?.id || existing?.requestId || '';
+  const quoteId = existing?.id || params?.quoteId || '';
+
+  const [labour, setLabour] = useState(
+    latest?.breakdown?.labourKobo
+      ? koboToNairaInput(latest.breakdown.labourKobo)
+      : latest?.totalKobo
+      ? koboToNairaInput(latest.totalKobo)
+      : '25000',
+  );
+  const [materials, setMaterials] = useState(
+    latest?.breakdown?.materialsKobo
+      ? koboToNairaInput(latest.breakdown.materialsKobo)
+      : latest
+      ? '0'
+      : '20000',
+  );
+  const [scope, setScope] = useState(
+    latest?.scope ||
+      'Inspect issue, supply required replacement parts, complete repair cleanly and test before handover.',
+  );
+  const [exclusions, setExclusions] = useState(latest?.exclusions || '');
+  const [inspect, setInspect] = useState(Boolean(latest?.needsInspection));
+  const [inspectFee, setInspectFee] = useState(
+    latest?.inspectionFeeKobo ? koboToNairaInput(latest.inspectionFeeKobo) : '3000',
+  );
+  const [duration, setDuration] = useState(daysToChip(latest?.estimatedDays ?? 2));
   const [start, setStart] = useState('Tomorrow, 10:00');
   const [validity, setValidity] = useState('48 hours');
+  const [revisionReason, setRevisionReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const lNum = parseInt(labour.replace(/\D/g, ''), 10) || 0;
   const mNum = parseInt(materials.replace(/\D/g, ''), 10) || 0;
+  const inspNum = inspect ? parseInt(inspectFee.replace(/\D/g, ''), 10) || 0 : 0;
   const total = lNum + mNum;
   const commission = Math.round(total * 0.1);
   const net = total - commission;
 
+  const titleLine =
+    params?.requestTitle || existing?.request?.title || 'Job Request Quotation';
+  const areaLine = params?.areaName || existing?.request?.area?.name || 'Ibadan';
+  const nextVersionLabel = isRevision
+    ? `v${(existing?.currentVersion ?? 1) + 1} Revision`
+    : 'v1 Draft';
+
+  const handleSubmit = async () => {
+    if (submitting) return;
+    setErrorMsg(null);
+
+    if (!isRevision && !requestId) {
+      setErrorMsg('Missing job request reference. Go back and open a request first.');
+      return;
+    }
+    if (total < 100) {
+      setErrorMsg('Total quote amount must be at least ₦100.');
+      return;
+    }
+    if (scope.trim().length < 10) {
+      setErrorMsg('Please describe the included scope in at least 10 characters.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        totalKobo: nairaToKoboString(total),
+        labourKobo: nairaToKoboString(lNum),
+        materialsKobo: nairaToKoboString(mNum),
+        materialsIncluded: mNum > 0,
+        scope: scope.trim(),
+        exclusions: exclusions.trim() || undefined,
+        needsInspection: inspect,
+        inspectionFeeKobo: inspect && inspNum > 0 ? nairaToKoboString(inspNum) : undefined,
+        estimatedDays: chipToDays(duration),
+        startAt: chipToStartIso(start),
+        validHours: chipToValidHours(validity),
+      };
+
+      if (isRevision && quoteId) {
+        await quotesApi.revise(quoteId, {
+          ...payload,
+          reason: revisionReason.trim() || undefined,
+        });
+      } else {
+        await quotesApi.create(requestId, payload);
+      }
+
+      nav.reset('artisanTabs');
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not submit quotation. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ArtisanHero
-        title="Submit Quotation"
-        subtitle="Fix damaged kitchen cabinet · Bodija"
+        title={isRevision ? 'Revise Quotation' : 'Submit Quotation'}
+        subtitle={`${titleLine} · ${areaLine}`}
         onBack={nav.pop}
         bottomPad={18}
       />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
+        {errorMsg && (
+          <View
+            style={{
+              marginHorizontal: 20,
+              marginBottom: 12,
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FCA5A5',
+              borderRadius: 16,
+              padding: 13,
+            }}
+          >
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12.5 }}>
+              ⚠ {errorMsg}
+            </Text>
+          </View>
+        )}
+
         {/* Pricing card */}
         <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
           <Row style={{ justifyContent: 'space-between', marginBottom: 12 }}>
             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>Price breakdown</Text>
-            <Badge text="v1 Draft" color={colors.blue} />
+            <Badge text={nextVersionLabel} color={isRevision ? colors.purple : colors.blue} />
           </Row>
 
           <Row style={{ marginBottom: 12 }}>
@@ -399,6 +577,7 @@ export function QuoteForm({ nav }: { nav: Nav }) {
                 value={labour}
                 onChangeText={setLabour}
                 keyboardType="number-pad"
+                placeholder="25000"
                 style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontWeight: '800', fontSize: 15 }}
               />
             </View>
@@ -408,6 +587,7 @@ export function QuoteForm({ nav }: { nav: Nav }) {
                 value={materials}
                 onChangeText={setMaterials}
                 keyboardType="number-pad"
+                placeholder="0"
                 style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontWeight: '800', fontSize: 15 }}
               />
             </View>
@@ -431,6 +611,22 @@ export function QuoteForm({ nav }: { nav: Nav }) {
           </View>
         </View>
 
+        {/* Revision reason (only when revising) */}
+        {isRevision && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 8 }}>
+              Reason for revision
+            </Text>
+            <TextInput
+              value={revisionReason}
+              onChangeText={setRevisionReason}
+              placeholder="e.g. Adjusted price after clarifying materials"
+              placeholderTextColor="#94A3B8"
+              style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontSize: 13.5 }}
+            />
+          </View>
+        )}
+
         {/* Scope & conditions */}
         <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, ...shadow }}>
           <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, marginBottom: 12 }}>Scope & exclusions</Text>
@@ -440,6 +636,8 @@ export function QuoteForm({ nav }: { nav: Nav }) {
             value={scope}
             onChangeText={setScope}
             multiline
+            placeholder="Describe exactly what you will do..."
+            placeholderTextColor="#94A3B8"
             style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, minHeight: 74, color: colors.navy, fontSize: 13.5, marginBottom: 12 }}
           />
 
@@ -447,6 +645,8 @@ export function QuoteForm({ nav }: { nav: Nav }) {
           <TextInput
             value={exclusions}
             onChangeText={setExclusions}
+            placeholder="e.g. Decorative handles, extra paint tins"
+            placeholderTextColor="#94A3B8"
             style={{ borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, padding: 11, color: colors.navy, fontSize: 13.5, marginBottom: 14 }}
           />
 
@@ -481,7 +681,7 @@ export function QuoteForm({ nav }: { nav: Nav }) {
           </Row>
           <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.muted, marginBottom: 6 }}>Earliest start</Text>
           <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-            {['Tomorrow, 10:00', 'Thu, 09:00', 'Fri, 14:00'].map(s => (
+            {['Tomorrow, 10:00', 'In 2 days, 09:00', 'In 3 days, 14:00'].map(s => (
               <Chip key={s} label={s} active={start === s} onPress={() => setStart(s)} />
             ))}
           </Row>
@@ -494,8 +694,22 @@ export function QuoteForm({ nav }: { nav: Nav }) {
         </View>
 
         <View style={{ paddingHorizontal: 20, marginTop: 18 }}>
-          <Btn title={`Send quotation · ${naira(total)}`} onPress={() => nav.reset('artisanTabs')} />
-          <Muted style={{ textAlign: 'center', marginTop: 8 }}>You can revise your quote anytime before the customer accepts it.</Muted>
+          <Btn
+            title={
+              submitting
+                ? isRevision
+                  ? 'Saving revision…'
+                  : 'Sending quotation…'
+                : isRevision
+                ? `Save ${nextVersionLabel} · ${naira(total)}`
+                : `Send quotation · ${naira(total)}`
+            }
+            style={{ opacity: submitting ? 0.65 : 1 }}
+            onPress={handleSubmit}
+          />
+          <Muted style={{ textAlign: 'center', marginTop: 8 }}>
+            You can revise your quote anytime before the customer accepts it.
+          </Muted>
         </View>
       </ScrollView>
     </View>

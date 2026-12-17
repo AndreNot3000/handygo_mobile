@@ -186,7 +186,7 @@ export default function App() {
       screen = <C.PostJob nav={nav} params={params} />;
       break;
     case 'jobDetail':
-      screen = <C.JobDetail nav={nav} />;
+      screen = <C.JobDetail nav={nav} params={params} />;
       break;
     case 'review':
       screen = <C.Review nav={nav} />;
@@ -198,7 +198,7 @@ export default function App() {
       screen = <ArtisanRequestDetail nav={nav} id={params.id} />;
       break;
     case 'quoteForm':
-      screen = <A.QuoteForm nav={nav} />;
+      screen = <A.QuoteForm nav={nav} params={params} />;
       break;
   }
 

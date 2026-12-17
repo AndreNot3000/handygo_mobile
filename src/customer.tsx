@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import {
+  ApiCustomerRequest,
   ApiPublicArtisan,
   discoveryApi,
   requestsApi,
@@ -16,6 +17,13 @@ import {
 } from './api/discovery';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import { ApiCategory, ApiServiceArea, taxonomyApi } from './api/profiles';
+import {
+  ApiJob,
+  ApiQuote,
+  formatKobo,
+  jobsApi,
+  quotesApi,
+} from './api/quotes';
 import { storage } from './api/storage';
 import { session } from './auth';
 import { Nav } from './nav';
@@ -923,129 +931,513 @@ export function PostJob({
    3. JOB DETAILS (QUOTE COMPARISON + SELECTED TRACKING)
    ============================================================ */
 
-export function JobDetail({ nav }: { nav: Nav }) {
-  const [stage, setStage] = useState<'quotes' | 'selected'>('quotes');
-  const [selectedQuoteId, setSelectedQuoteId] = useState('q1');
+function jobTimelineStep(status: string): number {
+  switch (status) {
+    case 'DRAFT':
+    case 'OPEN_FOR_QUOTES':
+    case 'QUOTES_RECEIVED':
+      return 0;
+    case 'QUOTE_SELECTED':
+    case 'AWAITING_ARTISAN_CONFIRMATION':
+      return 2;
+    case 'CONFIRMED':
+    case 'SCHEDULED':
+      return 3;
+    case 'IN_PROGRESS':
+      return 4;
+    case 'COMPLETION_SUBMITTED':
+      return 5;
+    case 'CONFIRMED_COMPLETE':
+      return 6;
+    default:
+      return 1;
+  }
+}
+
+function compactJobBadge(status: string): string {
+  switch (status) {
+    case 'AWAITING_ARTISAN_CONFIRMATION':
+      return 'AWAITING CONFIRM';
+    case 'COMPLETION_SUBMITTED':
+      return 'REVIEW WORK';
+    case 'CONFIRMED_COMPLETE':
+      return 'COMPLETED';
+    default:
+      return status.replace(/_/g, ' ');
+  }
+}
+
+function prettyJobStatus(status: string): string {
+  return status.replace(/_/g, ' ');
+}
+
+function initialsFrom(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .map(w => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'HG'
+  );
+}
+
+export function JobDetail({
+  nav,
+  params,
+}: {
+  nav: Nav;
+  params?: { requestId?: string; jobId?: string };
+}) {
+  const [request, setRequest] = useState<ApiCustomerRequest | null>(null);
+  const [liveQuotes, setLiveQuotes] = useState<ApiQuote[]>([]);
+  const [activeJob, setActiveJob] = useState<ApiJob | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectingId, setSelectingId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [disputeReason, setDisputeReason] = useState('Work differs from scope');
   const [disputeSent, setDisputeSent] = useState(false);
 
-  const chosen = quotes.find(q => q.id === selectedQuoteId) || quotes[0];
-  const chosenArtisan = artisans.find(a => a.id === chosen.artisanId) || artisans[0];
+  const loadData = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      let resolvedReqId = params?.requestId || '';
+      let loadedJob: ApiJob | null = null;
+
+      if (params?.jobId) {
+        loadedJob = await jobsApi.getById(params.jobId);
+        resolvedReqId = loadedJob.requestId;
+      }
+
+      if (!resolvedReqId) {
+        const mine = await requestsApi.listMine({ limit: 1 });
+        if (mine.requests.length > 0) {
+          resolvedReqId = mine.requests[0].id;
+        }
+      }
+
+      if (!resolvedReqId) {
+        setRequest(null);
+        setLiveQuotes([]);
+        setActiveJob(null);
+        return;
+      }
+
+      const [reqData, quotesRes] = await Promise.all([
+        requestsApi.getById(resolvedReqId) as Promise<ApiCustomerRequest>,
+        quotesApi
+          .listForRequest(resolvedReqId)
+          .catch(() => ({ quotes: [] as ApiQuote[], meta: { requestId: resolvedReqId, requestStatus: '', total: 0, commissionBps: 1000 } })),
+      ]);
+
+      setRequest(reqData);
+      setLiveQuotes(quotesRes.quotes);
+
+      if (!loadedJob && reqData.jobId) {
+        loadedJob = await jobsApi.getById(reqData.jobId).catch(() => null);
+      }
+      setActiveJob(loadedJob);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load job details.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [params?.requestId, params?.jobId]);
+
+  const handleSelectQuote = async (q: ApiQuote) => {
+    if (selectingId) return;
+    setSelectingId(q.id);
+    setErrorMsg(null);
+    try {
+      const job = await jobsApi.acceptQuote(q.id, q.currentVersion);
+      setActiveJob(job);
+      // Reload request & quotes so competing quotes reflect DECLINED in PostgreSQL
+      if (request) {
+        const [reqData, quotesRes] = await Promise.all([
+          requestsApi.getById(request.id) as Promise<ApiCustomerRequest>,
+          quotesApi.listForRequest(request.id),
+        ]);
+        setRequest(reqData);
+        setLiveQuotes(quotesRes.quotes);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not accept quotation. Please refresh and try again.');
+    } finally {
+      setSelectingId(null);
+    }
+  };
+
+  const handleCancelRequest = async () => {
+    if (!request || cancelling) return;
+    setCancelling(true);
+    setErrorMsg(null);
+    try {
+      const updated = await requestsApi.cancel(request.id, 'Cancelled by customer');
+      setRequest(updated);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not cancel request.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <CurvedHero title="Job Details" onBack={nav.pop} bottomPad={16} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator color={colors.green} size="large" />
+          <Muted style={{ marginTop: 10 }}>Loading quotes & job status…</Muted>
+        </View>
+      </View>
+    );
+  }
+
+  if (!request && !activeJob) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <CurvedHero title="Job Details" onBack={nav.pop} bottomPad={16} />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          {errorMsg ? (
+            <Text style={{ color: colors.danger, fontWeight: '800', textAlign: 'center', marginBottom: 12 }}>
+              ⚠ {errorMsg}
+            </Text>
+          ) : (
+            <>
+              <Text style={{ fontSize: 38 }}>📋</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17, marginTop: 8 }}>
+                No job request selected
+              </Text>
+              <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                Post a job request to start receiving comparable quotes from verified Ibadan artisans.
+              </Muted>
+            </>
+          )}
+          <Btn title="Post a job" style={{ marginTop: 16, width: '100%' }} onPress={() => nav.push('postJob')} />
+        </View>
+      </View>
+    );
+  }
+
+  const activeQuotes = liveQuotes.filter(
+    q => q.status === 'SUBMITTED' || q.status === 'UPDATED',
+  );
+  const lowestSelectableQuoteId = activeQuotes.reduce<string | null>((bestId, q) => {
+    if (!q.latestVersion?.totalKobo) return bestId;
+    if (!bestId) return q.id;
+    const bestQuote = activeQuotes.find(x => x.id === bestId);
+    if (!bestQuote?.latestVersion?.totalKobo) return q.id;
+    try {
+      return BigInt(q.latestVersion.totalKobo) < BigInt(bestQuote.latestVersion.totalKobo)
+        ? q.id
+        : bestId;
+    } catch {
+      return bestId;
+    }
+  }, null);
+  const closedCompetingQuotes = liveQuotes.filter(q => q.status === 'DECLINED');
+  const heroTitle = request?.title || activeJob?.request.title || 'Job Details';
+  const heroCategory =
+    request?.category.name.split('&')[0].trim() ||
+    activeJob?.request.category.name.split('&')[0].trim() ||
+    'Service';
+  const heroArea = request?.area.name || activeJob?.serviceAddress.area.name || 'Ibadan';
+  const badgeText = activeJob
+    ? compactJobBadge(activeJob.status)
+    : request?.status === 'CANCELLED'
+    ? 'CANCELLED'
+    : request?.status === 'EXPIRED'
+    ? 'EXPIRED'
+    : `${activeQuotes.length} QUOTE${activeQuotes.length === 1 ? '' : 'S'}`;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <CurvedHero
         title="Job Details"
-        subtitle="Carpentry · Bodija · Posted 1h ago"
+        subtitle={`${heroCategory} · ${heroArea}`}
         onBack={nav.pop}
         bottomPad={16}
         right={
-          <View style={{ backgroundColor: stage === 'quotes' ? 'rgba(29,185,84,0.24)' : 'rgba(59,130,246,0.3)', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5 }}>
-            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>
-              {stage === 'quotes' ? '2 QUOTES' : 'SCHEDULED'}
+          <TouchableOpacity
+            onPress={loadData}
+            style={{
+              backgroundColor: activeJob ? 'rgba(59,130,246,0.3)' : 'rgba(29,185,84,0.24)',
+              borderRadius: 16,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+            }}
+          >
+            <Text style={{ color: '#fff', fontSize: 10.5, fontWeight: '800' }}>
+              {badgeText}
             </Text>
-          </View>
+          </TouchableOpacity>
         }
       >
-        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800', marginTop: 10 }}>Fix damaged kitchen cabinet</Text>
+        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800', marginTop: 10 }}>
+          {heroTitle}
+        </Text>
       </CurvedHero>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
         <View style={{ paddingHorizontal: 20 }}>
-          {stage === 'quotes' ? (
+          {errorMsg && (
+            <View
+              style={{
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1,
+                borderColor: '#FCA5A5',
+                borderRadius: 16,
+                padding: 13,
+                marginBottom: 12,
+              }}
+            >
+              <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12.5 }}>
+                ⚠ {errorMsg}
+              </Text>
+            </View>
+          )}
+
+          {!activeJob ? (
             <>
               <View style={{ backgroundColor: '#EEF2FF', borderRadius: 16, padding: 12, marginBottom: 14, ...shadow }}>
                 <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12.5 }}>
-                  ⚖️ Compare quotations below. Selecting a quote locks the scope and price into an agreement.
+                  ⚖️ Compare quotations below. Selecting a quote locks the scope and price into an agreement and closes competing quotes.
                 </Text>
               </View>
 
-              {quotes.map((q, idx) => {
-                const a = artisans.find(x => x.id === q.artisanId) || artisans[0];
-                return (
-                  <View key={q.id} style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
-                    <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <Row style={{ flex: 1 }}>
-                        <Avatar initials={a.initials} size={46} />
-                        <View style={{ marginLeft: 10, flex: 1 }}>
-                          <Row>
-                            <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15 }} numberOfLines={1}>{a.name}</Text>
-                          </Row>
-                          <Row style={{ marginTop: 2 }}>
-                            <Stars rating={a.rating} count={a.reviews} />
-                            {a.verified && <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11, marginLeft: 6 }}>✓ ID</Text>}
+              {liveQuotes.length === 0 ? (
+                <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 22, alignItems: 'center', marginBottom: 14, ...shadow }}>
+                  <Text style={{ fontSize: 36 }}>⏳</Text>
+                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                    Waiting for artisan quotes
+                  </Text>
+                  <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                    Matching approved {heroCategory.toLowerCase()} artisans in {heroArea} can see your request (with your exact address hidden) and send itemized quotes here.
+                  </Muted>
+                  <Btn title="↻ Refresh quotes" kind="outline" small style={{ marginTop: 14 }} onPress={loadData} />
+                </View>
+              ) : (
+                liveQuotes.map(q => {
+                  const latest = q.latestVersion;
+                  const selectable =
+                    (q.status === 'SUBMITTED' || q.status === 'UPDATED') &&
+                    request?.status !== 'CANCELLED' &&
+                    request?.status !== 'EXPIRED';
+                  const isBusy = selectingId === q.id;
+                  return (
+                    <View
+                      key={q.id}
+                      style={{
+                        backgroundColor: '#fff',
+                        borderRadius: 22,
+                        padding: 16,
+                        marginBottom: 14,
+                        opacity: selectable ? 1 : 0.7,
+                        ...shadow,
+                      }}
+                    >
+                      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        <Row style={{ flex: 1, marginRight: 8 }}>
+                          <Avatar
+                            initials={initialsFrom(q.artisan.displayName)}
+                            photoUrl={q.artisan.photoUrl}
+                            size={46}
+                          />
+                          <View style={{ marginLeft: 10, flex: 1 }}>
+                            <Row style={{ alignItems: 'center' }}>
+                              <Text
+                                style={{ fontWeight: '800', color: colors.navy, fontSize: 15 }}
+                                numberOfLines={1}
+                              >
+                                {q.artisan.displayName}
+                              </Text>
+                            </Row>
+                            <Row style={{ marginTop: 2 }}>
+                              <Stars rating={q.artisan.ratingAvg || 5} count={q.artisan.ratingCount || 0} />
+                              {q.artisan.approved && (
+                                <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 11, marginLeft: 6 }}>
+                                  ✓ Verified
+                                </Text>
+                              )}
+                            </Row>
+                          </View>
+                        </Row>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>
+                            {formatKobo(latest?.totalKobo)}
+                          </Text>
+                          <Row style={{ marginTop: 3 }}>
+                            <Badge text={`v${q.currentVersion}`} color={colors.blue} />
+                            {q.id === lowestSelectableQuoteId && selectable && (
+                              <View style={{ marginLeft: 4 }}>
+                                <Badge text="Lowest" color={colors.green} />
+                              </View>
+                            )}
+                            {!selectable && (
+                              <View style={{ marginLeft: 4 }}>
+                                <Badge text={q.status} color={colors.muted} />
+                              </View>
+                            )}
                           </Row>
                         </View>
                       </Row>
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>{naira(q.total)}</Text>
-                        {idx === 0 && <Badge text="Best match" color={colors.green} />}
-                      </View>
-                    </Row>
 
-                    <Row style={{ marginTop: 12, flexWrap: 'wrap' }}>
-                      <View style={{ backgroundColor: '#DBEAFE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
-                        <Text style={{ color: '#1D4ED8', fontSize: 11, fontWeight: '700' }}>{q.materials ? '✓ Materials included' : 'Labour only'}</Text>
-                      </View>
-                      <View style={{ backgroundColor: '#EDE9FE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
-                        <Text style={{ color: colors.purple, fontSize: 11, fontWeight: '700' }}>⏱ {q.days} days</Text>
-                      </View>
-                      <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
-                        <Text style={{ color: colors.navy, fontSize: 11, fontWeight: '700' }}>📅 {q.start}</Text>
-                      </View>
-                      {q.inspection && (
-                        <View style={{ backgroundColor: '#FEF3C7', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginBottom: 4 }}>
-                          <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '700' }}>🔍 Inspection first</Text>
+                      <Row style={{ marginTop: 12, flexWrap: 'wrap' }}>
+                        <View style={{ backgroundColor: '#DBEAFE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                          <Text style={{ color: '#1D4ED8', fontSize: 11, fontWeight: '700' }}>
+                            {latest?.breakdown?.materialsIncluded ? '✓ Materials included' : 'Labour only'}
+                          </Text>
                         </View>
-                      )}
-                    </Row>
+                        {latest?.estimatedDays ? (
+                          <View style={{ backgroundColor: '#EDE9FE', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                            <Text style={{ color: colors.purple, fontSize: 11, fontWeight: '700' }}>
+                              ⏱ {latest.estimatedDays} day{latest.estimatedDays === 1 ? '' : 's'}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {latest?.breakdown ? (
+                          <View style={{ backgroundColor: '#F1F5F9', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6, marginBottom: 4 }}>
+                            <Text style={{ color: colors.navy, fontSize: 11, fontWeight: '700' }}>
+                              Labour {formatKobo(latest.breakdown.labourKobo)} · Mats {formatKobo(latest.breakdown.materialsKobo)}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {latest?.needsInspection && (
+                          <View style={{ backgroundColor: '#FEF3C7', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, marginBottom: 4 }}>
+                            <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '700' }}>
+                              🔍 Inspection first
+                              {latest.inspectionFeeKobo
+                                ? ` (${formatKobo(latest.inspectionFeeKobo)})`
+                                : ''}
+                            </Text>
+                          </View>
+                        )}
+                      </Row>
 
-                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 8 }}>
-                      <Text style={{ color: colors.navy, fontSize: 12.5, lineHeight: 18 }}>{q.note}</Text>
+                      {latest?.scope ? (
+                        <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 8 }}>
+                          <Text style={{ color: colors.navy, fontSize: 12.5, lineHeight: 18 }}>
+                            {latest.scope}
+                          </Text>
+                          {latest.exclusions ? (
+                            <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 5 }}>
+                              Excludes: {latest.exclusions}
+                            </Text>
+                          ) : null}
+                          {latest.reason ? (
+                            <Text style={{ color: colors.purple, fontSize: 11.5, fontWeight: '700', marginTop: 5 }}>
+                              Revision note (v{q.currentVersion}): {latest.reason}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      <Row style={{ marginTop: 14 }}>
+                        <Btn
+                          title="💬 Ask"
+                          kind="outline"
+                          small
+                          style={{ flex: 1, marginRight: 8 }}
+                          onPress={() => nav.push('chat', { who: q.artisan.displayName })}
+                        />
+                        {selectable && (
+                          <Btn
+                            title={isBusy ? 'Locking quote…' : 'Select quote'}
+                            small
+                            style={{ flex: 1.5, opacity: selectingId && !isBusy ? 0.5 : 1 }}
+                            onPress={() => handleSelectQuote(q)}
+                          />
+                        )}
+                      </Row>
                     </View>
+                  );
+                })
+              )}
 
-                    <Row style={{ marginTop: 14 }}>
-                      <Btn title="💬 Ask" kind="outline" small style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('chat', { who: a.name })} />
-                      <Btn
-                        title="Select quote"
-                        small
-                        style={{ flex: 1.5 }}
-                        onPress={() => {
-                          setSelectedQuoteId(q.id);
-                          setStage('selected');
-                        }}
-                      />
-                    </Row>
-                  </View>
-                );
-              })}
+              {request &&
+                (request.status === 'OPEN_FOR_QUOTES' ||
+                  request.status === 'QUOTES_RECEIVED') && (
+                  <Btn
+                    title={cancelling ? 'Cancelling request…' : 'Cancel job request'}
+                    kind="ghost"
+                    style={{ marginTop: 6 }}
+                    onPress={handleCancelRequest}
+                  />
+                )}
             </>
           ) : (
             <>
               {/* Accepted agreement card */}
               <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, borderWidth: 2, borderColor: colors.green, ...shadow }}>
-                <Row style={{ justifyContent: 'space-between' }}>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <Badge text="✓ QUOTE LOCKED" color={colors.greenDark} />
-                  <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>{naira(chosen.total)}</Text>
+                  <Text style={{ color: colors.navy, fontSize: 20, fontWeight: '800' }}>
+                    {formatKobo(activeJob.agreedTotalKobo)}
+                  </Text>
                 </Row>
                 <Row style={{ marginTop: 12 }}>
-                  <Avatar initials={chosenArtisan.initials} size={44} />
+                  <Avatar
+                    initials={initialsFrom(activeJob.artisan.displayName)}
+                    photoUrl={activeJob.artisan.photoUrl}
+                    size={44}
+                  />
                   <View style={{ marginLeft: 10, flex: 1 }}>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5 }}>{chosenArtisan.name}</Text>
-                    <Muted>Scheduled: {chosen.start} · {chosen.days} days est.</Muted>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5 }}>
+                      {activeJob.artisan.displayName}
+                    </Text>
+                    <Muted>
+                      Status: {prettyJobStatus(activeJob.status)}
+                    </Muted>
+                    <Text style={{ color: colors.navy, fontSize: 12, fontWeight: '600', marginTop: 2 }}>
+                      📍 {activeJob.serviceAddress.addressLine} ({activeJob.serviceAddress.area.name})
+                    </Text>
                   </View>
                 </Row>
                 <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 10, marginTop: 12 }}>
                   <Text style={{ color: colors.greenDark, fontSize: 12, fontWeight: '600' }}>
-                    🔒 Accepted price is protected. Any extra work requires your written approval via a change request.
+                    🔒 Accepted price is locked and protected. Exact address is now shared only with {activeJob.artisan.displayName}. Any extra work requires your written Change Order approval.
                   </Text>
                 </View>
               </View>
 
+              {/* Competing quotes closed indicator */}
+              {closedCompetingQuotes.length > 0 && (
+                <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 14, ...shadow }}>
+                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginBottom: 8 }}>
+                    Competing quotes closed ({closedCompetingQuotes.length})
+                  </Text>
+                  {closedCompetingQuotes.map(cq => (
+                    <Row
+                      key={cq.id}
+                      style={{
+                        justifyContent: 'space-between',
+                        paddingVertical: 6,
+                        borderTopWidth: 1,
+                        borderTopColor: '#F1F5F9',
+                      }}
+                    >
+                      <Text style={{ color: colors.muted, fontSize: 12.5, fontWeight: '600' }}>
+                        {cq.artisan.displayName} ({formatKobo(cq.latestVersion?.totalKobo)})
+                      </Text>
+                      <Badge text="DECLINED" color={colors.muted} />
+                    </Row>
+                  ))}
+                </View>
+              )}
+
               {/* Timeline card */}
               <View style={{ backgroundColor: '#fff', borderRadius: 22, padding: 16, marginBottom: 14, ...shadow }}>
-                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginBottom: 12 }}>Job progress</Text>
+                <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15.5, marginBottom: 12 }}>
+                  Job progress
+                </Text>
                 <Timeline
                   steps={[
                     'Request posted',
@@ -1056,13 +1448,36 @@ export function JobDetail({ nav }: { nav: Nav }) {
                     'Completion submitted',
                     'Confirmed & reviewed',
                   ]}
-                  current={3}
+                  current={jobTimelineStep(activeJob.status)}
                 />
+
+                {activeJob.events.length > 0 && (
+                  <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                    <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '800', marginBottom: 6 }}>
+                      AUDIT TRAIL ({activeJob.events.length} EVENT{activeJob.events.length === 1 ? '' : 'S'})
+                    </Text>
+                    {activeJob.events.map(ev => (
+                      <Text key={ev.id} style={{ color: colors.navy, fontSize: 12, marginBottom: 3 }}>
+                        • <Text style={{ fontWeight: '700' }}>{prettyJobStatus(ev.toStatus)}</Text>
+                        {ev.note ? ` — ${ev.note}` : ''}
+                      </Text>
+                    ))}
+                  </View>
+                )}
               </View>
 
               <Row style={{ marginBottom: 10 }}>
-                <Btn title="💬 Message" kind="outline" style={{ flex: 1, marginRight: 10 }} onPress={() => nav.push('chat', { who: chosenArtisan.name })} />
-                <Btn title="Confirm done" style={{ flex: 1.3 }} onPress={() => nav.push('review')} />
+                <Btn
+                  title="💬 Message"
+                  kind="outline"
+                  style={{ flex: 1, marginRight: 10 }}
+                  onPress={() => nav.push('chat', { who: activeJob.artisan.displayName })}
+                />
+                <Btn
+                  title="↻ Refresh status"
+                  style={{ flex: 1.2 }}
+                  onPress={loadData}
+                />
               </Row>
 
               {/* Dispute / report accordion */}

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
 import { resolveMediaUrl } from './api/media';
+import { ApiQuote, formatKobo, quotesApi } from './api/quotes';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { naira } from './data';
@@ -532,11 +533,30 @@ export function ArtisanRequestCard({
   );
 }
 
+function quoteStatusMeta(status: ApiQuote['status']): { label: string; color: string } {
+  switch (status) {
+    case 'ACCEPTED':
+      return { label: '✓ ACCEPTED', color: colors.greenDark };
+    case 'UPDATED':
+      return { label: 'REVISED', color: colors.purple };
+    case 'SUBMITTED':
+      return { label: 'SUBMITTED', color: colors.blue };
+    case 'DECLINED':
+      return { label: 'CLOSED · NOT SELECTED', color: colors.danger };
+    case 'WITHDRAWN':
+      return { label: 'WITHDRAWN', color: colors.muted };
+    case 'EXPIRED':
+      return { label: 'EXPIRED', color: colors.warn };
+    default:
+      return { label: status, color: colors.muted };
+  }
+}
+
 export function ArtisanRequests({ nav }: { nav: Nav }) {
   const [tab, setTab] = useState<'new' | 'quoted' | 'skipped'>('new');
   const [sort, setSort] = useState<'newest' | 'urgent' | 'expiring'>('newest');
   const [newList, setNewList] = useState<ApiArtisanMatchingRequest[]>([]);
-  const [quotedList, setQuotedList] = useState<ApiArtisanMatchingRequest[]>([]);
+  const [myQuotes, setMyQuotes] = useState<ApiQuote[]>([]);
   const [skippedList, setSkippedList] = useState<ApiArtisanMatchingRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -546,13 +566,13 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const [newRes, quotedRes, skippedRes] = await Promise.all([
+      const [newRes, quotesRes, skippedRes] = await Promise.all([
         requestsApi.listMatching({ tab: 'new', sort: sortOrder }),
-        requestsApi.listMatching({ tab: 'quoted', sort: sortOrder }),
+        quotesApi.listMine(),
         requestsApi.listMatching({ tab: 'skipped', sort: sortOrder }),
       ]);
       setNewList(newRes.requests);
-      setQuotedList(quotedRes.requests);
+      setMyQuotes(quotesRes);
       setSkippedList(skippedRes.requests);
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not load matching job requests.');
@@ -564,6 +584,20 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
   useEffect(() => {
     loadAll(sort);
   }, [sort]);
+
+  const handleWithdrawQuote = async (quote: ApiQuote) => {
+    if (busyId) return;
+    setBusyId(quote.id);
+    setErrorMsg(null);
+    try {
+      const updated = await quotesApi.withdraw(quote.id, 'Withdrawn by artisan');
+      setMyQuotes(prev => prev.map(q => (q.id === quote.id ? updated : q)));
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not withdraw quotation');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleSkip = async (item: ApiArtisanMatchingRequest) => {
     if (busyId) return;
@@ -614,7 +648,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
         <Row style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, paddingVertical: 15, ...shadow }}>
           {[
             [String(newList.length), 'New leads', colors.green],
-            [String(quotedList.length), 'Quoted', colors.blue],
+            [String(myQuotes.length), 'Quoted', colors.blue],
             [String(skippedList.length), 'Skipped', colors.purple],
           ].map(([v, l, c], i) => (
             <View key={l} style={{ flex: 1, alignItems: 'center', borderLeftWidth: i ? 1 : 0, borderLeftColor: '#EEF2F7' }}>
@@ -629,7 +663,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
           onChange={k => setTab(k as any)}
           items={[
             { key: 'new', label: 'New', count: newList.length },
-            { key: 'quoted', label: 'Quoted', count: quotedList.length },
+            { key: 'quoted', label: 'Quoted', count: myQuotes.length },
             { key: 'skipped', label: 'Skipped', count: skippedList.length },
           ]}
         />
@@ -692,18 +726,107 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
 
         {!loading && tab === 'quoted' && (
           <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
-            {quotedList.length === 0 ? (
+            {myQuotes.length === 0 ? (
               <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', ...shadow }}>
                 <Text style={{ fontSize: 36 }}>📝</Text>
                 <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>No quotes sent yet</Text>
                 <Muted style={{ textAlign: 'center', marginTop: 4 }}>
-                  Requests you quote will move here so you can track customer responses.
+                  Requests you quote will move here so you can track customer responses or revise before selection.
                 </Muted>
               </View>
             ) : (
-              quotedList.map(r => (
-                <ArtisanRequestCard key={r.id} r={r} nav={nav} />
-              ))
+              myQuotes.map(q => {
+                const st = quoteStatusMeta(q.status);
+                const latest = q.latestVersion;
+                const canModify = q.status === 'SUBMITTED' || q.status === 'UPDATED';
+                return (
+                  <View
+                    key={q.id}
+                    style={{
+                      backgroundColor: '#fff',
+                      borderRadius: 20,
+                      padding: 15,
+                      marginBottom: 14,
+                      borderWidth: q.status === 'ACCEPTED' ? 1.5 : 0,
+                      borderColor: q.status === 'ACCEPTED' ? colors.green : 'transparent',
+                      opacity: q.status === 'DECLINED' || q.status === 'WITHDRAWN' ? 0.85 : 1,
+                      ...shadow,
+                    }}
+                  >
+                    <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Badge text={st.label} color={st.color} />
+                      <Badge text={`v${q.currentVersion}`} color={colors.navy} />
+                    </Row>
+
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                      {q.request?.title || 'Job Request'}
+                    </Text>
+                    <Muted style={{ marginTop: 2 }}>
+                      📍 {q.request?.area?.name || 'Ibadan'}, {q.request?.area?.city || 'Ibadan'} ·{' '}
+                      {q.request?.category?.name?.split('&')[0].trim() || 'Service'}
+                    </Muted>
+
+                    <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 11, marginTop: 10 }}>
+                      <Row style={{ justifyContent: 'space-between' }}>
+                        <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>Quoted total</Text>
+                        <Text style={{ color: colors.navy, fontSize: 16, fontWeight: '800' }}>
+                          {formatKobo(latest?.totalKobo)}
+                        </Text>
+                      </Row>
+                      <Row style={{ justifyContent: 'space-between', marginTop: 3 }}>
+                        <Text style={{ color: colors.muted, fontSize: 11.5 }}>Estimated payout (after 10%)</Text>
+                        <Text style={{ color: colors.greenDark, fontSize: 12.5, fontWeight: '800' }}>
+                          {formatKobo(q.estimatedArtisanNetKobo)}
+                        </Text>
+                      </Row>
+                      {latest?.scope ? (
+                        <Text style={{ color: colors.navy, fontSize: 12, marginTop: 7, lineHeight: 17 }} numberOfLines={2}>
+                          {latest.scope}
+                        </Text>
+                      ) : null}
+                      {latest?.reason ? (
+                        <Text style={{ color: colors.purple, fontSize: 11.5, fontWeight: '700', marginTop: 4 }}>
+                          Revision note: {latest.reason}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    {canModify && (
+                      <Row style={{ marginTop: 12 }}>
+                        <Btn
+                          title={busyId === q.id ? 'Withdrawing…' : 'Withdraw'}
+                          kind="outline"
+                          small
+                          style={{ flex: 1, marginRight: 8 }}
+                          onPress={() => handleWithdrawQuote(q)}
+                        />
+                        <Btn
+                          title="Revise quote"
+                          small
+                          style={{ flex: 1.4 }}
+                          onPress={() =>
+                            nav.push('quoteForm', {
+                              requestId: q.requestId,
+                              quoteId: q.id,
+                              requestTitle: q.request?.title,
+                              areaName: q.request?.area?.name,
+                              existingQuote: q,
+                            })
+                          }
+                        />
+                      </Row>
+                    )}
+
+                    {q.status === 'ACCEPTED' && (
+                      <View style={{ backgroundColor: '#F0FDF4', borderRadius: 10, padding: 9, marginTop: 10 }}>
+                        <Text style={{ color: colors.greenDark, fontWeight: '700', fontSize: 12 }}>
+                          🎉 Selected by customer! Open My Jobs to confirm your appointment and view the unlocked service address.
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                );
+              })
             )}
           </View>
         )}
@@ -751,6 +874,7 @@ export function ArtisanRequests({ nav }: { nav: Nav }) {
 
 export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
   const [req, setReq] = useState<ApiArtisanMatchingRequest | null>(null);
+  const [myExistingQuote, setMyExistingQuote] = useState<ApiQuote | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [skipping, setSkipping] = useState(false);
@@ -759,10 +883,16 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
     let alive = true;
     setLoading(true);
     setErrorMsg(null);
-    requestsApi
-      .getById(id)
-      .then(data => {
-        if (alive) setReq(data as ApiArtisanMatchingRequest);
+    Promise.all([
+      requestsApi.getById(id),
+      quotesApi.listMine().catch(() => [] as ApiQuote[]),
+    ])
+      .then(([data, myQuotes]) => {
+        if (!alive) return;
+        const detail = data as ApiArtisanMatchingRequest;
+        setReq(detail);
+        const match = myQuotes.find(q => q.requestId === detail.id) ?? null;
+        setMyExistingQuote(match);
       })
       .catch((e: any) => {
         if (alive) setErrorMsg(e?.message || 'Could not load job request details.');
@@ -934,7 +1064,38 @@ export function ArtisanRequestDetail({ nav, id }: { nav: Nav; id: string }) {
             </View>
           </Row>
 
-          <Btn title="Submit a quotation" onPress={() => nav.push('quoteForm', { id: req.id })} />
+          {myExistingQuote &&
+          (myExistingQuote.status === 'SUBMITTED' || myExistingQuote.status === 'UPDATED') ? (
+            <Btn
+              title={`Revise my quotation (v${myExistingQuote.currentVersion} · ${formatKobo(myExistingQuote.latestVersion?.totalKobo)})`}
+              onPress={() =>
+                nav.push('quoteForm', {
+                  requestId: req.id,
+                  quoteId: myExistingQuote.id,
+                  requestTitle: req.title,
+                  areaName: req.area.name,
+                  existingQuote: myExistingQuote,
+                })
+              }
+            />
+          ) : myExistingQuote ? (
+            <View style={{ backgroundColor: '#F1F5F9', borderRadius: 14, padding: 13 }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
+                Your quote status: {quoteStatusMeta(myExistingQuote.status).label}
+              </Text>
+            </View>
+          ) : (
+            <Btn
+              title="Submit a quotation"
+              onPress={() =>
+                nav.push('quoteForm', {
+                  requestId: req.id,
+                  requestTitle: req.title,
+                  areaName: req.area.name,
+                })
+              }
+            />
+          )}
           <Btn
             title={skipping ? 'Skipping…' : 'Skip / Not interested'}
             kind="ghost"
