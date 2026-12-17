@@ -5,6 +5,7 @@ import { colors, radius } from './theme';
 import { requests, naira } from './data';
 import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
 import { messagesApi } from './api/messages';
+import { notificationsApi } from './api/notifications';
 import { profilesApi } from './api/profiles';
 import {
   ApiJob,
@@ -100,6 +101,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
   const [quotesSentCount, setQuotesSentCount] = useState(0);
   const [activeJobsCount, setActiveJobsCount] = useState(0);
   const [unreadMsgsCount, setUnreadMsgsCount] = useState(0);
+  const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
   const [nextActiveJob, setNextActiveJob] = useState<ApiJob | null>(null);
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -129,6 +131,10 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
           messagesApi
             .listConversations()
             .then(r => setUnreadMsgsCount(r.totalUnread))
+            .catch(() => {});
+          notificationsApi
+            .list({ unreadOnly: true, limit: 1 })
+            .then(r => setUnreadNotifsCount(r.unreadCount))
             .catch(() => {});
           jobsApi
             .listMine({ limit: 20 })
@@ -205,7 +211,8 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
                 </View>
               )}
             </TouchableOpacity>
-            <View
+            <TouchableOpacity
+              onPress={() => nav.push('notifications')}
               style={{
                 width: 40,
                 height: 40,
@@ -217,8 +224,14 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
               }}
             >
               <Text style={{ fontSize: 18 }}>🔔</Text>
-              <View style={{ position: 'absolute', top: 8, right: 9, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.green, borderWidth: 1.5, borderColor: colors.navy }} />
-            </View>
+              {unreadNotifsCount > 0 && (
+                <View style={{ position: 'absolute', top: 5, right: 6, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, borderWidth: 1.5, borderColor: colors.navy }}>
+                  <Text style={{ color: '#fff', fontSize: 9.5, fontWeight: '800' }}>
+                    {unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <Avatar initials={initials} photoUrl={session.photoUrl} size={40} />
           </Row>
         }

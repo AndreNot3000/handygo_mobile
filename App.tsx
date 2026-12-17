@@ -13,6 +13,7 @@ import {
   CustomerMyJobs,
 } from './src/jobs';
 import { Nav } from './src/nav';
+import { NotificationsScreen } from './src/notifications';
 import { ProfileScreen } from './src/profile';
 import { colors } from './src/theme';
 import { Tabs } from './src/ui';
@@ -193,6 +194,9 @@ export default function App() {
       break;
     case 'messages':
       screen = <C.Messages nav={nav} onBack={nav.pop} />;
+      break;
+    case 'notifications':
+      screen = <NotificationsScreen nav={nav} />;
       break;
     case 'chat':
       screen = <C.Chat nav={nav} params={params} />;

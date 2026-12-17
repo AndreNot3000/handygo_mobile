@@ -12,6 +12,7 @@ import {
   discoveryApi,
   requestsApi,
 } from './api/discovery';
+import { notificationsApi } from './api/notifications';
 import { ApiCategory, taxonomyApi } from './api/profiles';
 import { hydrateProfile, session } from './auth';
 import { Nav } from './nav';
@@ -93,6 +94,7 @@ export function CustomerHome({ nav }: { nav: Nav }) {
   const [cats, setCats] = useState<ApiCategory[]>([]);
   const [topArtisans, setTopArtisans] = useState<ApiDiscoveredArtisan[]>([]);
   const [activeRequest, setActiveRequest] = useState<ApiCustomerRequest | null>(null);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const first = (session.name || 'Customer').split(' ')[0];
@@ -110,8 +112,12 @@ export function CustomerHome({ nav }: { nav: Nav }) {
         .listMine({ limit: 5 })
         .then(r => r.requests)
         .catch(() => [] as ApiCustomerRequest[]),
+      notificationsApi
+        .list({ unreadOnly: true, limit: 1 })
+        .then(r => r.unreadCount)
+        .catch(() => 0),
     ])
-      .then(([prof, liveCats, liveArtisans, myRequests]) => {
+      .then(([prof, liveCats, liveArtisans, myRequests, unreadCount]) => {
         if (!alive) return;
         if (prof) {
           setAreaName(prof.preferredArea?.name || 'Bodija');
@@ -119,6 +125,7 @@ export function CustomerHome({ nav }: { nav: Nav }) {
         }
         setCats(liveCats);
         setTopArtisans(liveArtisans);
+        setUnreadNotifs(unreadCount);
         const open = myRequests.find(
           r => r.status !== 'CANCELLED' && r.status !== 'CLOSED' && r.status !== 'EXPIRED',
         );
@@ -188,7 +195,8 @@ export function CustomerHome({ nav }: { nav: Nav }) {
             </Text>
           </TouchableOpacity>
           <Row>
-            <View
+            <TouchableOpacity
+              onPress={() => nav.push('notifications')}
               style={{
                 width: 40,
                 height: 40,
@@ -200,20 +208,29 @@ export function CustomerHome({ nav }: { nav: Nav }) {
               }}
             >
               <Text style={{ fontSize: 18 }}>🔔</Text>
-              <View
-                style={{
-                  position: 'absolute',
-                  top: 8,
-                  right: 9,
-                  width: 9,
-                  height: 9,
-                  borderRadius: 5,
-                  backgroundColor: colors.green,
-                  borderWidth: 1.5,
-                  borderColor: colors.navy,
-                }}
-              />
-            </View>
+              {unreadNotifs > 0 && (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 5,
+                    right: 6,
+                    minWidth: 16,
+                    height: 16,
+                    borderRadius: 8,
+                    backgroundColor: colors.green,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    paddingHorizontal: 3,
+                    borderWidth: 1.5,
+                    borderColor: colors.navy,
+                  }}
+                >
+                  <Text style={{ color: '#fff', fontSize: 9.5, fontWeight: '800' }}>
+                    {unreadNotifs > 9 ? '9+' : unreadNotifs}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <Avatar initials={initialsOf(session.name)} photoUrl={photoUrl} size={40} />
           </Row>
         </Row>
