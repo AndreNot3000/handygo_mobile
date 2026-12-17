@@ -17,6 +17,7 @@ import {
   profilesApi,
   taxonomyApi,
 } from './api/profiles';
+import { storage } from './api/storage';
 import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { Badge, Btn, Chip, H1, H2, Header, Logo, Muted, Row } from './ui';
@@ -35,6 +36,7 @@ export const session: {
   preferredAreaName: string | null;
   artisanStatus: string | null;
   artisanAvailable: boolean;
+  artisanRejectionReason: string | null;
   artisanBio: string | null;
   artisanCategories: string[];
   artisanAreas: string[];
@@ -51,7 +53,8 @@ export const session: {
   preferredAreaId: null,
   preferredAreaName: null,
   artisanStatus: null,
-  artisanAvailable: true,
+  artisanAvailable: false,
+  artisanRejectionReason: null,
   artisanBio: null,
   artisanCategories: [],
   artisanAreas: [],
@@ -88,11 +91,14 @@ export function syncProfile(profile: ApiProfile) {
   if (profile.artisan) {
     session.artisanStatus = profile.artisan.status;
     session.artisanAvailable = profile.artisan.available;
+    session.artisanRejectionReason = profile.artisan.rejectionReason ?? null;
     session.artisanBio = profile.artisan.bio;
     session.artisanCategories = profile.artisan.categories.map(c => c.name);
     session.artisanAreas = profile.artisan.areas.map(a => a.name);
   } else {
     session.artisanStatus = null;
+    session.artisanAvailable = false;
+    session.artisanRejectionReason = null;
     session.artisanCategories = [];
     session.artisanAreas = [];
   }
@@ -118,6 +124,8 @@ export async function logoutSession() {
   session.preferredAreaId = null;
   session.preferredAreaName = null;
   session.artisanStatus = null;
+  session.artisanAvailable = false;
+  session.artisanRejectionReason = null;
   session.artisanCategories = [];
   session.artisanAreas = [];
 }
@@ -851,11 +859,31 @@ export function LocationPermission({ nav }: { nav: Nav }) {
   );
 }
 
+const getOnboardDraftKey = () =>
+  `handygo_artisan_onboard_draft_${session.id || 'default'}`;
+
+interface ArtisanOnboardDraft {
+  step: number;
+  catIds: string[];
+  areaIds: string[];
+  days: string[];
+  hours: string;
+  bio: string;
+  skills: string;
+  yrs: string;
+  portfolioUrls: string[];
+}
+
 export function ArtisanOnboard({ nav }: { nav: Nav }) {
   const [step, setStep] = useState(0);
   const [allCats, setAllCats] = useState<ApiCategory[]>([]);
   const [allAreas, setAllAreas] = useState<ApiServiceArea[]>([]);
   const [loadingTax, setLoadingTax] = useState(true);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [rejectionBanner, setRejectionBanner] = useState<string | null>(
+    session.artisanStatus === 'REJECTED' ? session.artisanRejectionReason : null,
+  );
   const [catIds, setCatIds] = useState<string[]>([]);
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [days, setDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
@@ -870,23 +898,117 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
   const [agree, setAgree] = useState(false);
 
   useEffect(() => {
-    Promise.all([taxonomyApi.getCategories(), taxonomyApi.getServiceAreas('Ibadan')])
-      .then(([cats, areas]) => {
+    let alive = true;
+    const draftKey = getOnboardDraftKey();
+
+    Promise.all([
+      taxonomyApi.getCategories(),
+      taxonomyApi.getServiceAreas('Ibadan'),
+      storage.getItem(draftKey),
+      hydrateProfile(),
+    ])
+      .then(([cats, areas, rawDraft, profile]) => {
+        if (!alive) return;
         setAllCats(cats);
         setAllAreas(areas);
-        if (cats.length > 0) setCatIds([cats[0].id]);
-        const bodija = areas.find(a => a.name.toLowerCase() === 'bodija') ?? areas[0];
-        if (bodija) setAreaIds([bodija.id]);
+
+        const validCatSet = new Set(cats.map(c => c.id));
+        const validAreaSet = new Set(areas.map(a => a.id));
+
+        if (profile?.artisan?.status === 'PENDING_REVIEW') {
+          nav.reset('pending');
+          return;
+        }
+        if (profile?.artisan?.status === 'REJECTED' && profile.artisan.rejectionReason) {
+          setRejectionBanner(profile.artisan.rejectionReason);
+        }
+
+        let hydrated = false;
+        if (rawDraft) {
+          try {
+            const parsed = JSON.parse(rawDraft) as Partial<ArtisanOnboardDraft>;
+            if (typeof parsed.step === 'number' && parsed.step >= 0 && parsed.step <= 4) {
+              setStep(parsed.step);
+            }
+            if (Array.isArray(parsed.catIds)) {
+              const filtered = parsed.catIds.filter(id => validCatSet.has(id));
+              if (filtered.length > 0) setCatIds(filtered);
+            }
+            if (Array.isArray(parsed.areaIds)) {
+              const filtered = parsed.areaIds.filter(id => validAreaSet.has(id));
+              if (filtered.length > 0) setAreaIds(filtered);
+            }
+            if (Array.isArray(parsed.days) && parsed.days.length > 0) setDays(parsed.days);
+            if (typeof parsed.hours === 'string' && parsed.hours) setHours(parsed.hours);
+            if (typeof parsed.bio === 'string') setBio(parsed.bio);
+            if (typeof parsed.skills === 'string') setSkills(parsed.skills);
+            if (typeof parsed.yrs === 'string') setYrs(parsed.yrs);
+            if (Array.isArray(parsed.portfolioUrls)) setPortfolioUrls(parsed.portfolioUrls);
+            hydrated = true;
+            setDraftRestored(true);
+          } catch {
+            // ignore corrupted draft
+          }
+        }
+
+        if (!hydrated && profile?.artisan) {
+          const existing = profile.artisan;
+          const existingCats = existing.categories.map(c => c.id).filter(id => validCatSet.has(id));
+          const existingAreas = existing.areas.map(a => a.id).filter(id => validAreaSet.has(id));
+          if (existingCats.length > 0) setCatIds(existingCats);
+          if (existingAreas.length > 0) setAreaIds(existingAreas);
+          if (existing.workingDays.length > 0) setDays(existing.workingDays);
+          if (existing.workingHours) setHours(existing.workingHours);
+          if (existing.bio) setBio(existing.bio);
+          if (existing.skills.length > 0) setSkills(existing.skills.join(', '));
+          if (existing.yearsExperience != null) setYrs(String(existing.yearsExperience));
+          if (existing.portfolioUrls.length > 0) setPortfolioUrls(existing.portfolioUrls);
+          hydrated = true;
+        }
+
+        if (!hydrated) {
+          if (cats.length > 0) setCatIds([cats[0].id]);
+          const bodija = areas.find(a => a.name.toLowerCase() === 'bodija') ?? areas[0];
+          if (bodija) setAreaIds([bodija.id]);
+        }
       })
-      .catch(e => setUploadErr(errMsg(e)))
-      .finally(() => setLoadingTax(false));
+      .catch(e => {
+        if (alive) setUploadErr(errMsg(e));
+      })
+      .finally(() => {
+        if (alive) {
+          setLoadingTax(false);
+          setDraftReady(true);
+        }
+      });
+
+    return () => {
+      alive = false;
+    };
   }, []);
+
+  // Persist onboarding progress automatically across reloads / restarts
+  useEffect(() => {
+    if (!draftReady) return;
+    const draft: ArtisanOnboardDraft = {
+      step,
+      catIds,
+      areaIds,
+      days,
+      hours,
+      bio,
+      skills,
+      yrs,
+      portfolioUrls,
+    };
+    storage.setItem(getOnboardDraftKey(), JSON.stringify(draft)).catch(() => {});
+  }, [draftReady, step, catIds, areaIds, days, hours, bio, skills, yrs, portfolioUrls]);
 
   const addPortfolioPhoto = async () => {
     setUploadErr(null);
     setUploading(true);
     try {
-      const uploaded = await pickAndUploadImage('portfolio');
+      const uploaded = await pickAndUploadImage('ARTISAN_PORTFOLIO');
       if (uploaded) setPortfolioUrls(prev => [...prev, uploaded.url]);
     } catch (e) {
       setUploadErr(errMsg(e));
@@ -898,6 +1020,29 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
   const toggle = (l: string[], set: (v: string[]) => void, v: string) =>
     set(l.includes(v) ? l.filter(x => x !== v) : [...l, v]);
 
+  const validateAndAdvance = () => {
+    setUploadErr(null);
+    if (step === 0 && catIds.length === 0) {
+      setUploadErr('Select at least one service category to continue.');
+      return;
+    }
+    if (step === 1 && bio.trim().length < 10) {
+      setUploadErr('Please write a short service bio (at least 10 characters) before continuing.');
+      return;
+    }
+    if (step === 3) {
+      if (areaIds.length === 0) {
+        setUploadErr('Select at least one Ibadan service area you cover.');
+        return;
+      }
+      if (days.length === 0) {
+        setUploadErr('Select at least one working day.');
+        return;
+      }
+    }
+    setStep(step + 1);
+  };
+
   const submitForReview = async () => {
     if (!agree || submitting) return;
     setUploadErr(null);
@@ -908,23 +1053,20 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
         .map(s => s.trim())
         .filter(Boolean);
       const parsedYears = parseInt(yrs.replace(/\D/g, ''), 10);
-      const safeBio =
-        bio.trim().length >= 10
-          ? bio.trim()
-          : `Skilled ${allCats.find(c => c.id === catIds[0])?.name || 'service'} specialist serving Ibadan.`;
 
       const updated = await profilesApi.upsertArtisanProfile({
         displayName: session.name || 'Artisan',
-        bio: safeBio,
+        bio: bio.trim(),
         yearsExperience: Number.isNaN(parsedYears) ? undefined : parsedYears,
         skills: skillList,
         portfolioUrls,
         workingDays: days,
-        workingHours: hours,
+        workingHours: hours.trim(),
         categoryIds: catIds,
         areaIds,
         submitForReview: true,
       });
+      await storage.removeItem(getOnboardDraftKey()).catch(() => {});
       syncProfile(updated);
       nav.reset('pending');
     } catch (e) {
@@ -946,14 +1088,38 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title={`Set up profile (${step + 1}/5)`} onBack={step > 0 ? () => setStep(step - 1) : undefined} />
+      <Header title={`Set up profile (${step + 1}/5)`} onBack={step > 0 ? () => { setUploadErr(null); setStep(step - 1); } : undefined} />
       <Row style={{ padding: 16, paddingBottom: 0 }}>
         {titles.map((t, i) => (
           <View key={t} style={{ flex: 1, height: 4, marginRight: 4, borderRadius: 2, backgroundColor: i <= step ? colors.green : colors.border }} />
         ))}
       </Row>
       <ScrollView contentContainerStyle={pad}>
-        <H2 style={{ marginBottom: 12 }}>{titles[step]}</H2>
+        <Row style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+          <H2>{titles[step]}</H2>
+          {draftRestored && (
+            <Badge text="Draft restored" color={colors.blue} />
+          )}
+        </Row>
+        {rejectionBanner && (
+          <View
+            style={{
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FCA5A5',
+              borderRadius: radius.md,
+              padding: 12,
+              marginBottom: 14,
+            }}
+          >
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12.5 }}>
+              Changes requested by reviewer:
+            </Text>
+            <Text style={{ color: '#991B1B', fontSize: 12.5, marginTop: 3 }}>
+              {rejectionBanner}
+            </Text>
+          </View>
+        )}
         <ErrorBox message={uploadErr} />
         {loadingTax && <ActivityIndicator color={colors.green} style={{ marginVertical: 20 }} />}
 
@@ -1031,7 +1197,9 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
                 </TouchableOpacity>
               )}
             </Row>
-            <Btn title="Upload trade certificate (optional)" kind="outline" small />
+            <Muted style={{ fontSize: 11.5, marginTop: 4 }}>
+              EXIF location metadata is stripped automatically. Max 5 MB per photo.
+            </Muted>
           </>
         )}
 
@@ -1045,7 +1213,7 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
                 </View>
               ))}
             </Row>
-            <Muted style={{ marginBottom: 8 }}>Working days</Muted>
+            <Muted style={{ marginBottom: 8 }}>Working days (WAT / Africa/Lagos)</Muted>
             <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => (
                 <View key={d} style={{ marginBottom: 8 }}>
@@ -1063,6 +1231,7 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
               <Text style={{ color: colors.navy, fontWeight: '800' }}>{session.name}</Text>
               <Muted>{selectedCatNames || 'No category selected'}</Muted>
               <Muted>Serves: {selectedAreaNames || '—'}</Muted>
+              <Muted>Hours: {days.join(', ')} · {hours}</Muted>
               {portfolioUrls.length > 0 && <Muted>{portfolioUrls.length} portfolio photo(s) attached</Muted>}
             </View>
             <View style={{ backgroundColor: '#F0FDF4', borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, padding: 12, marginBottom: 12 }}>
@@ -1096,10 +1265,13 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
           title={step === 4 ? (submitting ? 'Submitting…' : 'Submit for review') : 'Continue'}
           style={{ marginTop: 18, opacity: step === 4 && (!agree || submitting) ? 0.45 : 1 }}
           onPress={() => {
-            if (step < 4) setStep(step + 1);
+            if (step < 4) validateAndAdvance();
             else submitForReview();
           }}
         />
+        <Muted style={{ textAlign: 'center', fontSize: 11.5, marginTop: 10 }}>
+          Progress is saved automatically on this device.
+        </Muted>
       </ScrollView>
     </View>
   );
@@ -1107,13 +1279,17 @@ export function ArtisanOnboard({ nav }: { nav: Nav }) {
 
 export function Pending({ nav }: { nav: Nav }) {
   const [status, setStatus] = useState(session.artisanStatus || 'PENDING_REVIEW');
+  const [rejectionReason, setRejectionReason] = useState<string | null>(
+    session.artisanRejectionReason,
+  );
   const [checking, setChecking] = useState(false);
 
   const refreshStatus = async () => {
     setChecking(true);
     const prof = await hydrateProfile();
-    if (prof?.artisan?.status) {
+    if (prof?.artisan) {
       setStatus(prof.artisan.status);
+      setRejectionReason(prof.artisan.rejectionReason ?? null);
       if (prof.artisan.status === 'ACTIVE') {
         nav.reset('artisanTabs');
       }
@@ -1121,23 +1297,94 @@ export function Pending({ nav }: { nav: Nav }) {
     setChecking(false);
   };
 
+  useEffect(() => {
+    refreshStatus();
+  }, []);
+
+  const isRejected = status === 'REJECTED';
+  const isBlocked = status === 'SUSPENDED' || status === 'CLOSED';
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24, justifyContent: 'center' }}>
       <View style={{ alignItems: 'center' }}>
-        <View style={{ width: 120, height: 120, borderRadius: 60, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 56 }}>⏳</Text>
+        <View
+          style={{
+            width: 120,
+            height: 120,
+            borderRadius: 60,
+            backgroundColor: isRejected || isBlocked ? '#FEE2E2' : '#FEF3C7',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Text style={{ fontSize: 56 }}>{isRejected ? '📝' : isBlocked ? '⛔' : '⏳'}</Text>
         </View>
-        <H1 style={{ marginTop: 20, textAlign: 'center' }}>Profile submitted</H1>
+        <H1 style={{ marginTop: 20, textAlign: 'center' }}>
+          {isRejected
+            ? 'Changes needed'
+            : isBlocked
+            ? 'Account restricted'
+            : 'Profile submitted'}
+        </H1>
         <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 14, lineHeight: 21 }}>
-          Our team is reviewing your profile. You'll get a notification as soon as your account is activated and you can start receiving requests.
+          {isRejected
+            ? 'Your artisan profile submission was returned by our review team. Update the details below and resubmit.'
+            : isBlocked
+            ? 'Your artisan account is currently suspended or closed. Please contact Handygo support.'
+            : "Our team is reviewing your profile. You'll be able to go available and receive requests once approved."}
         </Muted>
         <View style={{ marginTop: 14 }}>
-          <Badge text={`STATUS: ${status.replace(/_/g, ' ')}`} color={status === 'ACTIVE' ? colors.green : colors.warn} />
+          <Badge
+            text={`STATUS: ${status.replace(/_/g, ' ')}`}
+            color={status === 'ACTIVE' ? colors.green : isRejected || isBlocked ? colors.danger : colors.warn}
+          />
         </View>
+        {isRejected && rejectionReason && (
+          <View
+            style={{
+              alignSelf: 'stretch',
+              marginTop: 16,
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FCA5A5',
+              borderRadius: radius.md,
+              padding: 14,
+            }}
+          >
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12.5 }}>
+              Reviewer feedback:
+            </Text>
+            <Text style={{ color: '#991B1B', fontSize: 13, marginTop: 4 }}>
+              {rejectionReason}
+            </Text>
+          </View>
+        )}
       </View>
-      <Btn title={checking ? 'Checking…' : 'Refresh approval status'} kind="outline" style={{ marginTop: 24 }} onPress={refreshStatus} />
-      <Btn title="Open my dashboard" style={{ marginTop: 10 }} onPress={() => nav.reset('artisanTabs')} />
-      <Muted style={{ textAlign: 'center', marginTop: 10 }}>You can explore your dashboard while admin review is pending.</Muted>
+
+      {isRejected && (
+        <Btn
+          title="Edit & resubmit profile"
+          style={{ marginTop: 22 }}
+          onPress={() => nav.reset('artisanOnboard')}
+        />
+      )}
+      <Btn
+        title={checking ? 'Checking…' : 'Refresh approval status'}
+        kind="outline"
+        style={{ marginTop: isRejected ? 10 : 24 }}
+        onPress={refreshStatus}
+      />
+      {!isBlocked && (
+        <Btn
+          title="Open my dashboard"
+          kind={isRejected ? 'outline' : 'primary'}
+          style={{ marginTop: 10 }}
+          onPress={() => nav.reset('artisanTabs')}
+        />
+      )}
+      <Muted style={{ textAlign: 'center', marginTop: 10 }}>
+        Availability stays locked until an admin approves your profile.
+      </Muted>
     </View>
   );
 }

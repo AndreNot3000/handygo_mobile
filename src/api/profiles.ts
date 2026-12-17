@@ -1,20 +1,39 @@
 import { apiRequest } from './client';
 
+export interface ApiCategoryQuestion {
+  id: string;
+  fieldKey: string;
+  label: string;
+  description: string | null;
+  inputType: 'TEXT' | 'NUMBER' | 'SELECT' | 'MULTI_SELECT' | 'BOOLEAN';
+  required: boolean;
+  options: string[] | null;
+  validation: Record<string, unknown> | null;
+  displayOrder: number;
+  version: number;
+}
+
 export interface ApiCategory {
   id: string;
   name: string;
   slug: string;
+  description?: string | null;
   icon: string | null;
-  questions?: any;
+  displayOrder?: number;
+  questions?: ApiCategoryQuestion[];
   activeArtisanCount?: number;
 }
 
 export interface ApiServiceArea {
   id: string;
   name: string;
+  slug?: string;
+  description?: string | null;
   city: string;
   lat: number | null;
   lng: number | null;
+  parentId?: string | null;
+  displayOrder?: number;
 }
 
 export interface ApiProfile {
@@ -39,8 +58,12 @@ export interface ApiProfile {
     portfolioUrls: string[];
     workingDays: string[];
     workingHours: string | null;
+    timezone?: string;
     status: string;
     available: boolean;
+    rejectionReason: string | null;
+    submittedAt: string | null;
+    reviewedAt: string | null;
     ratingAvg: number;
     ratingCount: number;
     completedJobs: number;
@@ -73,6 +96,7 @@ export const profilesApi = {
   async updateMe(data: {
     fullName?: string;
     photoUrl?: string | null;
+    photoMediaId?: string | null;
     preferredAreaId?: string | null;
   }): Promise<ApiProfile> {
     const res = await apiRequest<{ profile: ApiProfile }>('/profiles/me', {
@@ -96,11 +120,14 @@ export const profilesApi = {
     areaIds: string[];
     submitForReview?: boolean;
   }): Promise<ApiProfile> {
-    const res = await apiRequest<{ profile: ApiProfile }>('/artisans/profile', {
-      method: 'PUT',
-      auth: true,
-      body: JSON.stringify(data),
-    });
+    const res = await apiRequest<{ profile: ApiProfile; reReviewTriggered?: boolean }>(
+      '/artisans/profile',
+      {
+        method: 'PUT',
+        auth: true,
+        body: JSON.stringify(data),
+      },
+    );
     return res.profile;
   },
 

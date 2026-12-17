@@ -77,9 +77,13 @@ const ArtisanHero = ({
 export function ArtisanHome({ nav }: { nav: Nav }) {
   const [on, setOn] = useState(session.artisanAvailable);
   const [savingAvail, setSavingAvail] = useState(false);
-  const [statusLabel, setStatusLabel] = useState(session.artisanStatus || 'PENDING_REVIEW');
+  const [availErr, setAvailErr] = useState<string | null>(null);
+  const [statusLabel, setStatusLabel] = useState(session.artisanStatus || 'DRAFT');
+  const [rejectionReason, setRejectionReason] = useState<string | null>(
+    session.artisanRejectionReason,
+  );
   const [areasText, setAreasText] = useState(
-    session.artisanAreas.length > 0 ? session.artisanAreas.join(', ') : 'Bodija & nearby areas',
+    session.artisanAreas.length > 0 ? session.artisanAreas.join(', ') : 'Ibadan',
   );
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -89,6 +93,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
       if (prof?.artisan) {
         setOn(prof.artisan.available);
         setStatusLabel(prof.artisan.status);
+        setRejectionReason(prof.artisan.rejectionReason ?? null);
         if (prof.artisan.areas.length > 0) {
           setAreasText(prof.artisan.areas.map(a => a.name).join(', '));
         }
@@ -96,14 +101,24 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
     });
   }, []);
 
+  const isApproved = statusLabel === 'ACTIVE';
+
   const toggleAvailability = async (nextVal: boolean) => {
+    setAvailErr(null);
+    if (nextVal && !isApproved) {
+      setAvailErr('Your profile must be approved by an admin before going available.');
+      return;
+    }
     setOn(nextVal);
     setSavingAvail(true);
     try {
       const updated = await profilesApi.updateAvailability({ available: nextVal });
       session.artisanAvailable = updated.available;
-    } catch {
+      setOn(updated.available);
+      setStatusLabel(updated.status);
+    } catch (e: any) {
       setOn(!nextVal);
+      setAvailErr(e?.message || 'Could not update availability');
     } finally {
       setSavingAvail(false);
     }
@@ -158,24 +173,64 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
       </ArtisanHero>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 28 }}>
+        {/* Rejection notice banner */}
+        {statusLabel === 'REJECTED' && (
+          <View style={{ marginHorizontal: 20, marginBottom: 12, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 18, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>
+              ⚠ Profile changes requested
+            </Text>
+            {rejectionReason && (
+              <Text style={{ color: '#991B1B', fontSize: 12.5, marginTop: 4 }}>
+                {rejectionReason}
+              </Text>
+            )}
+            <Btn
+              title="Edit & resubmit profile"
+              small
+              style={{ marginTop: 10 }}
+              onPress={() => nav.push('artisanOnboard')}
+            />
+          </View>
+        )}
+
         {/* Availability card */}
         <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 20, padding: 15, ...shadow }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <Row style={{ flex: 1 }}>
-              <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: on ? '#DCFCE7' : '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                <Text style={{ fontSize: 20 }}>{on ? '🟢' : '⏸️'}</Text>
+              <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: on && isApproved ? '#DCFCE7' : '#FEF3C7', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                <Text style={{ fontSize: 20 }}>{on && isApproved ? '🟢' : isApproved ? '⏸️' : '🔒'}</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>
-                  {on ? "You're open for jobs" : "Availability paused"}
+                  {!isApproved
+                    ? 'Awaiting approval'
+                    : on
+                    ? "You're open for jobs"
+                    : 'Availability paused'}
                 </Text>
                 <Text style={{ color: colors.muted, fontSize: 12, marginTop: 1 }}>
-                  {savingAvail ? 'Saving availability…' : on ? 'Receiving matching Ibadan requests' : 'Paused — hidden from new searches'}
+                  {savingAvail
+                    ? 'Saving availability…'
+                    : !isApproved
+                    ? 'Available toggle unlocks after admin approval'
+                    : on
+                    ? 'Receiving matching Ibadan requests'
+                    : 'Paused — hidden from new searches'}
                 </Text>
               </View>
             </Row>
-            <Switch value={on} disabled={savingAvail} onValueChange={toggleAvailability} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
+            <Switch
+              value={on && isApproved}
+              disabled={savingAvail || !isApproved}
+              onValueChange={toggleAvailability}
+              trackColor={{ true: colors.green, false: '#D1D5DB' }}
+            />
           </Row>
+          {availErr && (
+            <Text style={{ color: colors.danger, fontSize: 11.5, fontWeight: '700', marginTop: 8 }}>
+              ⚠ {availErr}
+            </Text>
+          )}
         </View>
 
         {/* 3-col metrics */}

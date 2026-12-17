@@ -42,6 +42,9 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
   const [areaName, setAreaName] = useState<string | null>(session.preferredAreaName);
   const [areaId, setAreaId] = useState<string | null>(session.preferredAreaId);
   const [artisanStatus, setArtisanStatus] = useState<string | null>(session.artisanStatus);
+  const [artisanRejectionReason, setArtisanRejectionReason] = useState<string | null>(
+    session.artisanRejectionReason,
+  );
   const [artisanAreas, setArtisanAreas] = useState<string[]>(session.artisanAreas);
   const [areasList, setAreasList] = useState<ApiServiceArea[]>([]);
 
@@ -51,6 +54,7 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusErr, setStatusErr] = useState<string | null>(null);
 
   useEffect(() => {
     hydrateProfile().then(prof => {
@@ -62,6 +66,7 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
       setAreaId(prof.preferredArea?.id ?? null);
       setDraftAreaId(prof.preferredArea?.id ?? null);
       setArtisanStatus(prof.artisan?.status ?? null);
+      setArtisanRejectionReason(prof.artisan?.rejectionReason ?? null);
       setArtisanAreas(prof.artisan?.areas.map(a => a.name) ?? []);
     });
     taxonomyApi.getServiceAreas('Ibadan').then(setAreasList).catch(() => {});
@@ -72,16 +77,17 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
 
   const handleAvatarUpload = async () => {
     setStatusMsg(null);
+    setStatusErr(null);
     setUploading(true);
     try {
-      const uploaded = await pickAndUploadImage('avatars');
+      const uploaded = await pickAndUploadImage('PROFILE_AVATAR');
       if (!uploaded) return;
-      const updated = await profilesApi.updateMe({ photoUrl: uploaded.url });
+      const updated = await profilesApi.updateMe({ photoMediaId: uploaded.id });
       syncProfile(updated);
       setPhotoUrl(updated.photoUrl);
       setStatusMsg('✓ Profile photo updated');
     } catch (e: any) {
-      setStatusMsg(e?.message || 'Could not upload photo');
+      setStatusErr(e?.message || 'Could not upload photo');
     } finally {
       setUploading(false);
     }
@@ -89,10 +95,11 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
 
   const handleSaveEdit = async () => {
     if (draftName.trim().length < 2) {
-      setStatusMsg('Name must be at least 2 characters');
+      setStatusErr('Name must be at least 2 characters');
       return;
     }
     setStatusMsg(null);
+    setStatusErr(null);
     setSaving(true);
     try {
       const updated = await profilesApi.updateMe({
@@ -106,7 +113,7 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
       setEditing(false);
       setStatusMsg('✓ Profile saved');
     } catch (e: any) {
-      setStatusMsg(e?.message || 'Could not save profile');
+      setStatusErr(e?.message || 'Could not save profile');
     } finally {
       setSaving(false);
     }
@@ -145,6 +152,7 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
             <View style={{ position: 'absolute', right: 4, bottom: 4, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.green, borderWidth: 3, borderColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>{uploading ? '…' : '📷'}</Text></View>
           </TouchableOpacity>
           {statusMsg && <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>{statusMsg}</Text>}
+          {statusErr && <Text style={{ color: '#FCA5A5', fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>⚠ {statusErr}</Text>}
           <Text style={{ color: '#fff', fontSize: 21, fontWeight: '800', marginTop: 10 }}>{name}</Text>
           <Text style={{ color: '#CBD5E1', marginTop: 2 }}>{session.contact || 'Ibadan'}</Text>
           <Row style={{ marginTop: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -161,6 +169,26 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
             )}
           </Row>
         </View>
+
+        {/* Artisan rejection feedback banner */}
+        {!isC && artisanStatus === 'REJECTED' && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 18, padding: 14 }}>
+            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>
+              ⚠ Artisan profile rejected
+            </Text>
+            {artisanRejectionReason && (
+              <Text style={{ color: '#991B1B', fontSize: 12.5, marginTop: 4 }}>
+                {artisanRejectionReason}
+              </Text>
+            )}
+            <Btn
+              title="Edit & resubmit onboarding"
+              small
+              style={{ marginTop: 10 }}
+              onPress={() => nav.push('artisanOnboard')}
+            />
+          </View>
+        )}
 
         {/* Inline Edit Card */}
         {editing && (

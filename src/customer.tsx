@@ -269,8 +269,8 @@ export function PostJob({ nav }: { nav: Nav }) {
     setPhotoError(null);
     setUploadingPhoto(true);
     try {
-      const uploaded = await pickAndUploadImage('jobs');
-      if (uploaded) setPhotos(prev => [...prev, uploaded.url]);
+      const uploaded = await pickAndUploadImage('JOB_REQUEST');
+      if (uploaded) setPhotos(prev => [...prev, uploaded.signedUrl || uploaded.url]);
     } catch (e: any) {
       setPhotoError(e?.message || 'Could not upload photo');
     } finally {
