@@ -191,8 +191,11 @@ export default function App() {
     case 'review':
       screen = <C.Review nav={nav} />;
       break;
+    case 'messages':
+      screen = <C.Messages nav={nav} onBack={nav.pop} />;
+      break;
     case 'chat':
-      screen = <C.Chat nav={nav} who={params?.who} />;
+      screen = <C.Chat nav={nav} params={params} />;
       break;
     case 'requestDetail':
       screen = <ArtisanRequestDetail nav={nav} id={params.id} />;

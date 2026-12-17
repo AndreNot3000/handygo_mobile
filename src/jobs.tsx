@@ -1736,7 +1736,12 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                               </View>
                             </Row>
                             <TouchableOpacity
-                              onPress={() => nav.push('chat', { who: job.customer.fullName })}
+                              onPress={() =>
+                                nav.push('chat', {
+                                  jobId: job.id,
+                                  who: job.customer.fullName,
+                                })
+                              }
                               style={{ backgroundColor: '#EEF2FF', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
                             >
                               <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>

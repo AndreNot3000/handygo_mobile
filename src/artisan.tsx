@@ -4,6 +4,7 @@ import { Nav } from './nav';
 import { colors, radius } from './theme';
 import { requests, naira } from './data';
 import { ApiArtisanMatchingRequest, requestsApi } from './api/discovery';
+import { messagesApi } from './api/messages';
 import { profilesApi } from './api/profiles';
 import {
   ApiJob,
@@ -98,6 +99,7 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
   const [liveLeads, setLiveLeads] = useState<ApiArtisanMatchingRequest[]>([]);
   const [quotesSentCount, setQuotesSentCount] = useState(0);
   const [activeJobsCount, setActiveJobsCount] = useState(0);
+  const [unreadMsgsCount, setUnreadMsgsCount] = useState(0);
   const [nextActiveJob, setNextActiveJob] = useState<ApiJob | null>(null);
   const first = (session.name || 'Adebayo').split(' ')[0];
   const initials = (session.name || 'AO').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -123,6 +125,10 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
                 qs.filter(q => q.status !== 'WITHDRAWN').length,
               ),
             )
+            .catch(() => {});
+          messagesApi
+            .listConversations()
+            .then(r => setUnreadMsgsCount(r.totalUnread))
             .catch(() => {});
           jobsApi
             .listMine({ limit: 20 })
@@ -178,6 +184,27 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
         bottomPad={16}
         right={
           <Row>
+            <TouchableOpacity
+              onPress={() => nav.push('messages')}
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: 'rgba(255,255,255,0.14)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 8,
+              }}
+            >
+              <Text style={{ fontSize: 17 }}>💬</Text>
+              {unreadMsgsCount > 0 && (
+                <View style={{ position: 'absolute', top: 5, right: 6, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, borderWidth: 1.5, borderColor: colors.navy }}>
+                  <Text style={{ color: '#fff', fontSize: 9.5, fontWeight: '800' }}>
+                    {unreadMsgsCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <View
               style={{
                 width: 40,
@@ -352,7 +379,12 @@ export function ArtisanHome({ nav }: { nav: Nav }) {
                 </Text>
               </View>
               <TouchableOpacity
-                onPress={() => nav.push('chat', { who: nextActiveJob.customer.fullName })}
+                onPress={() =>
+                  nav.push('chat', {
+                    jobId: nextActiveJob.id,
+                    who: nextActiveJob.customer.fullName,
+                  })
+                }
                 style={{ backgroundColor: colors.navy, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }}
               >
                 <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>💬 Chat</Text>

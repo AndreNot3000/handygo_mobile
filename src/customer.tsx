@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -16,6 +16,12 @@ import {
   savedArtisansStore,
 } from './api/discovery';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
+import {
+  ApiChatJobContext,
+  ApiConversation,
+  ApiMessage,
+  messagesApi,
+} from './api/messages';
 import { ApiCategory, ApiServiceArea, taxonomyApi } from './api/profiles';
 import {
   ApiJob,
@@ -1724,7 +1730,12 @@ export function JobDetail({
                   title="💬 Message"
                   kind="outline"
                   style={{ flex: 1, marginRight: 10 }}
-                  onPress={() => nav.push('chat', { who: activeJob.artisan.displayName })}
+                  onPress={() =>
+                    nav.push('chat', {
+                      jobId: activeJob.id,
+                      who: activeJob.artisan.displayName,
+                    })
+                  }
                 />
                 <Btn
                   title="↻ Refresh status"
@@ -1843,65 +1854,85 @@ export function Review({ nav }: { nav: Nav }) {
 }
 
 /* ============================================================
-   5. MESSAGES INBOX & INTERACTIVE CHAT
+   5. MESSAGES INBOX & LIVE JOB-LINKED CHAT
    ============================================================ */
 
-export function Messages({ nav }: { nav: Nav }) {
-  const [filter, setFilter] = useState<'All' | 'Active jobs' | 'Quotes'>('All');
+function formatChatTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    const diffMs = Date.now() - d.getTime();
+    if (diffMs < 60_000) return 'Just now';
+    if (diffMs < 24 * 3600 * 1000) {
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    return d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  } catch {
+    return '';
+  }
+}
+
+export function Messages({ nav, onBack }: { nav: Nav; onBack?: () => void }) {
+  const [filter, setFilter] = useState<'All' | 'Active' | 'Completed'>('All');
   const [search, setSearch] = useState('');
+  const [threads, setThreads] = useState<ApiConversation[]>([]);
+  const [totalUnread, setTotalUnread] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const threads = [
-    {
-      id: 'm1',
-      who: 'Adebayo Ogunleye',
-      init: 'AO',
-      job: 'Kitchen cabinet',
-      kind: 'Active jobs',
-      preview: 'Okay. I can bring replacement board tomorrow morning.',
-      time: '10:24 AM',
-      unread: 1,
-      online: true,
-    },
-    {
-      id: 'm2',
-      who: 'Ibrahim Lawal',
-      init: 'IL',
-      job: 'AC servicing',
-      kind: 'Quotes',
-      preview: 'Inspection is needed before I can confirm the final price.',
-      time: 'Yesterday',
-      unread: 0,
-      online: true,
-    },
-    {
-      id: 'm3',
-      who: 'Chukwuemeka Obi',
-      init: 'CO',
-      job: 'Socket & wiring',
-      kind: 'Active jobs',
-      preview: 'Thank you for the 5-star review! Reach out anytime.',
-      time: '28 Nov',
-      unread: 0,
-      online: false,
-    },
-  ];
+  const loadInbox = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await messagesApi.listConversations();
+      setThreads(res.conversations);
+      setTotalUnread(res.totalUnread);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load conversations.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const list = threads.filter(
-    t =>
-      (filter === 'All' || t.kind === filter) &&
-      (!search.trim() || t.who.toLowerCase().includes(search.toLowerCase()) || t.job.toLowerCase().includes(search.toLowerCase()))
-  );
+  useEffect(() => {
+    loadInbox();
+  }, []);
+
+  const list = threads.filter(t => {
+    const isCompleted = ['COMPLETED', 'CLOSED', 'CANCELLED'].includes(t.jobStatus);
+    if (filter === 'Active' && isCompleted) return false;
+    if (filter === 'Completed' && !isCompleted) return false;
+    if (!search.trim()) return true;
+    const q = search.trim().toLowerCase();
+    return (
+      t.counterpart.name.toLowerCase().includes(q) ||
+      t.jobTitle.toLowerCase().includes(q) ||
+      t.area.name.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <CurvedHero
         title="Messages"
         subtitle="Job-linked conversations"
+        onBack={onBack}
         bottomPad={16}
         right={
-          <View style={{ backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 }}>
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 11.5 }}>1 unread</Text>
-          </View>
+          <Row>
+            <TouchableOpacity
+              onPress={loadInbox}
+              style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6 }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>↻</Text>
+            </TouchableOpacity>
+            {totalUnread > 0 && (
+              <View style={{ backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 }}>
+                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 11.5 }}>
+                  {totalUnread} unread
+                </Text>
+              </View>
+            )}
+          </Row>
         }
       >
         <Row style={{ backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 3, marginTop: 14 }}>
@@ -1918,58 +1949,94 @@ export function Messages({ nav }: { nav: Nav }) {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 6 }}>
-          {(['All', 'Active jobs', 'Quotes'] as const).map(f => (
+          {(['All', 'Active', 'Completed'] as const).map(f => (
             <Chip key={f} label={f} active={filter === f} onPress={() => setFilter(f)} />
           ))}
         </ScrollView>
 
         <View style={{ paddingHorizontal: 20, marginTop: 10 }}>
-          {list.map(t => (
-            <TouchableOpacity
-              key={t.id}
-              activeOpacity={0.9}
-              onPress={() => nav.push('chat', { who: t.who })}
-              style={{ backgroundColor: '#fff', borderRadius: 20, padding: 14, marginBottom: 12, ...shadow }}
-            >
-              <Row style={{ alignItems: 'flex-start' }}>
-                <View>
-                  <Avatar initials={t.init} size={50} />
-                  <View
-                    style={{
-                      position: 'absolute',
-                      right: 1,
-                      bottom: 1,
-                      width: 13,
-                      height: 13,
-                      borderRadius: 7,
-                      backgroundColor: t.online ? colors.green : '#CBD5E1',
-                      borderWidth: 2,
-                      borderColor: '#fff',
-                    }}
-                  />
-                </View>
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Row style={{ justifyContent: 'space-between' }}>
-                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>{t.who}</Text>
-                    <Text style={{ color: t.unread ? colors.green : colors.muted, fontSize: 11.5, fontWeight: t.unread ? '800' : '500' }}>{t.time}</Text>
+          {errorMsg && (
+            <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 16, padding: 14, marginBottom: 12 }}>
+              <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13 }}>⚠ {errorMsg}</Text>
+              <TouchableOpacity onPress={loadInbox} style={{ marginTop: 6 }}>
+                <Text style={{ color: colors.blue, fontWeight: '800', fontSize: 12.5 }}>↻ Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {loading ? (
+            <ActivityIndicator color={colors.green} style={{ marginVertical: 28 }} />
+          ) : list.length === 0 ? (
+            <View style={{ backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', marginBottom: 12, ...shadow }}>
+              <Text style={{ fontSize: 36 }}>💬</Text>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16, marginTop: 8 }}>
+                No conversations yet
+              </Text>
+              <Muted style={{ textAlign: 'center', marginTop: 4 }}>
+                Once a quotation is selected into a booking, your private job-linked chat with live status milestones opens here automatically.
+              </Muted>
+            </View>
+          ) : (
+            list.map(t => {
+              const previewText = t.lastMessage
+                ? t.lastMessage.type === 'SYSTEM'
+                  ? `🔔 ${t.lastMessage.body}`
+                  : t.lastMessage.body
+                : 'Tap to start messaging about this job';
+              return (
+                <TouchableOpacity
+                  key={t.jobId}
+                  activeOpacity={0.9}
+                  onPress={() =>
+                    nav.push('chat', { jobId: t.jobId, who: t.counterpart.name })
+                  }
+                  style={{ backgroundColor: '#fff', borderRadius: 20, padding: 14, marginBottom: 12, ...shadow }}
+                >
+                  <Row style={{ alignItems: 'flex-start' }}>
+                    <Avatar
+                      initials={initialsFrom(t.counterpart.name)}
+                      photoUrl={t.counterpart.photoUrl}
+                      size={50}
+                    />
+                    <View style={{ flex: 1, marginLeft: 12 }}>
+                      <Row style={{ justifyContent: 'space-between' }}>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15, flex: 1, marginRight: 8 }} numberOfLines={1}>
+                          {t.counterpart.name}
+                        </Text>
+                        <Text style={{ color: t.unreadCount ? colors.green : colors.muted, fontSize: 11.5, fontWeight: t.unreadCount ? '800' : '500' }}>
+                          {formatChatTime(t.lastActivityAt)}
+                        </Text>
+                      </Row>
+                      <Row style={{ marginTop: 3, marginBottom: 4, flexWrap: 'wrap' }}>
+                        <Badge text={t.jobTitle} color={colors.blue} />
+                        <View style={{ width: 6 }} />
+                        <Badge text={compactJobBadge(t.jobStatus)} color={t.canSend ? colors.greenDark : colors.muted} />
+                      </Row>
+                      <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text
+                          style={{
+                            flex: 1,
+                            color: t.unreadCount ? colors.navy : colors.muted,
+                            fontWeight: t.unreadCount ? '700' : '400',
+                            fontSize: 13,
+                            marginRight: 8,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {previewText}
+                        </Text>
+                        {t.unreadCount > 0 && (
+                          <View style={{ minWidth: 22, height: 22, borderRadius: 11, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+                            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{t.unreadCount}</Text>
+                          </View>
+                        )}
+                      </Row>
+                    </View>
                   </Row>
-                  <View style={{ marginTop: 3, marginBottom: 4 }}>
-                    <Badge text={t.job} color={colors.blue} />
-                  </View>
-                  <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ flex: 1, color: t.unread ? colors.navy : colors.muted, fontWeight: t.unread ? '700' : '400', fontSize: 13, marginRight: 8 }} numberOfLines={1}>
-                      {t.preview}
-                    </Text>
-                    {t.unread > 0 && (
-                      <View style={{ minWidth: 22, height: 22, borderRadius: 11, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
-                        <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{t.unread}</Text>
-                      </View>
-                    )}
-                  </Row>
-                </View>
-              </Row>
-            </TouchableOpacity>
-          ))}
+                </TouchableOpacity>
+              );
+            })
+          )}
 
           <View style={{ backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12, marginTop: 4 }}>
             <Text style={{ color: colors.navy, fontSize: 12 }}>
@@ -1982,22 +2049,86 @@ export function Messages({ nav }: { nav: Nav }) {
   );
 }
 
-export function Chat({ nav, who = 'Adebayo Ogunleye' }: { nav: Nav; who?: string }) {
-  const initials = who.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+export function Chat({
+  nav,
+  params,
+}: {
+  nav: Nav;
+  params?: { jobId?: string; who?: string };
+}) {
+  const jobId = params?.jobId || '';
+  const fallbackWho = params?.who || 'Conversation';
+  const [jobCtx, setJobCtx] = useState<ApiChatJobContext | null>(null);
+  const [msgs, setMsgs] = useState<ApiMessage[]>([]);
+  const [loading, setLoading] = useState(Boolean(jobId));
+  const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [msgs, setMsgs] = useState<{ from: 'them' | 'me' | 'sys'; text: string; time?: string }[]>([
-    { from: 'them', text: 'Hello! I saw your photos. Is the cabinet base board swollen from water?', time: '10:12 AM' },
-    { from: 'me', text: 'Yes, from a leaking pipe underneath that has now been fixed.', time: '10:15 AM' },
-    { from: 'them', text: 'Okay. I can bring a replacement marine board tomorrow morning.', time: '10:24 AM' },
-    { from: 'sys', text: 'Quote selected (₦45,000) · Tomorrow, 10:00 AM' },
-  ]);
+  const scrollRef = useRef<any>(null);
 
-  const send = (textOverride?: string) => {
+  const loadThread = async (silent = false) => {
+    if (!jobId) return;
+    if (!silent) setLoading(true);
+    try {
+      const res = await messagesApi.listForJob(jobId, { limit: 100 });
+      setJobCtx(res.job);
+      setMsgs(res.messages);
+      if (!silent) setErrorMsg(null);
+    } catch (e: any) {
+      if (!silent) setErrorMsg(e?.message || 'Could not load conversation.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!jobId) return;
+    loadThread(false);
+    const timer = setInterval(() => {
+      loadThread(true);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [jobId]);
+
+  const send = async (textOverride?: string) => {
+    if (!jobId || sending) return;
     const body = (textOverride ?? draft).trim();
     if (!body) return;
-    setMsgs(prev => [...prev, { from: 'me', text: body, time: 'Just now' }]);
-    if (!textOverride) setDraft('');
+    setSending(true);
+    setErrorMsg(null);
+    try {
+      const created = await messagesApi.send(jobId, body);
+      setMsgs(prev => (prev.some(m => m.id === created.id) ? prev : [...prev, created]));
+      if (!textOverride) setDraft('');
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not send message.');
+    } finally {
+      setSending(false);
+    }
   };
+
+  if (!jobId) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <CurvedHero title={fallbackWho} subtitle="Job-linked messaging" onBack={nav.pop} bottomPad={16} />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={{ fontSize: 38 }}>🔒</Text>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17, marginTop: 10, textAlign: 'center' }}>
+            Chat unlocks when a quote is accepted
+          </Text>
+          <Muted style={{ textAlign: 'center', marginTop: 6 }}>
+            To protect customer privacy and keep agreements auditable, direct chat opens automatically as soon as a quote is locked into a booking.
+          </Muted>
+          <Btn title="Back" kind="outline" style={{ marginTop: 18, minWidth: 160 }} onPress={nav.pop} />
+        </View>
+      </View>
+    );
+  }
+
+  const displayWho = jobCtx?.counterpart.name || fallbackWho;
+  const initials = initialsFrom(displayWho);
+  const canSend = jobCtx?.canSend ?? true;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -2010,96 +2141,147 @@ export function Chat({ nav, who = 'Adebayo Ogunleye' }: { nav: Nav; who?: string
           >
             <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800' }}>←</Text>
           </TouchableOpacity>
-          <View>
-            <Avatar initials={initials} size={38} />
-            <View style={{ position: 'absolute', right: 0, bottom: 0, width: 11, height: 11, borderRadius: 6, backgroundColor: colors.green, borderWidth: 2, borderColor: colors.navy }} />
-          </View>
+          <Avatar initials={initials} photoUrl={jobCtx?.counterpart.photoUrl} size={38} />
           <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15.5 }} numberOfLines={1}>{who}</Text>
-            <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '600' }}>● Online</Text>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15.5 }} numberOfLines={1}>
+              {displayWho}
+            </Text>
+            <Text style={{ color: '#86EFAC', fontSize: 11.5, fontWeight: '600' }}>
+              {jobCtx ? compactJobBadge(jobCtx.status) : 'Loading…'}
+            </Text>
           </View>
-          <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>₦45,000</Text>
-          </View>
+          {jobCtx && (
+            <View style={{ backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6 }}>
+              <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>
+                {formatKobo(jobCtx.agreedTotalKobo)}
+              </Text>
+            </View>
+          )}
         </Row>
         {/* Pinned job context */}
-        <View style={{ marginTop: 10, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
-          <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '600' }}>🧰 Job: Fix damaged kitchen cabinet · Bodija</Text>
-        </View>
+        {jobCtx && (
+          <View style={{ marginTop: 10, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7 }}>
+            <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '600' }} numberOfLines={1}>
+              🧰 Job: {jobCtx.title} · {jobCtx.areaName}
+            </Text>
+          </View>
+        )}
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
-        {msgs.map((m, i) =>
-          m.from === 'sys' ? (
-            <View key={i} style={{ alignSelf: 'center', backgroundColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5, marginVertical: 10 }}>
-              <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700', textAlign: 'center' }}>{m.text}</Text>
+      {errorMsg && (
+        <View style={{ marginHorizontal: 14, marginTop: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 10 }}>
+          <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12 }}>⚠ {errorMsg}</Text>
+        </View>
+      )}
+
+      {loading ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator color={colors.green} size="large" />
+        </View>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
+          contentContainerStyle={{ padding: 16, paddingBottom: 12 }}
+          showsVerticalScrollIndicator={false}
+        >
+          {msgs.length === 0 ? (
+            <View style={{ alignSelf: 'center', backgroundColor: '#EEF2FF', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, marginVertical: 16 }}>
+              <Text style={{ color: colors.navy, fontSize: 12.5, textAlign: 'center' }}>
+                Start chatting about your booking. Status updates will appear here inline.
+              </Text>
             </View>
           ) : (
-            <View
-              key={i}
+            msgs.map(m =>
+              m.type === 'SYSTEM' ? (
+                <View key={m.id} style={{ alignSelf: 'center', backgroundColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, marginVertical: 8, maxWidth: '92%' }}>
+                  <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700', textAlign: 'center' }}>
+                    🔔 {m.body}
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  key={m.id}
+                  style={{
+                    alignSelf: m.isMine ? 'flex-end' : 'flex-start',
+                    maxWidth: '80%',
+                    backgroundColor: m.isMine ? colors.navy : '#fff',
+                    borderRadius: 18,
+                    borderBottomRightRadius: m.isMine ? 4 : 18,
+                    borderBottomLeftRadius: m.isMine ? 18 : 4,
+                    paddingHorizontal: 13,
+                    paddingVertical: 10,
+                    marginBottom: 8,
+                    ...(m.isMine ? {} : shadow),
+                  }}
+                >
+                  <Text style={{ color: m.isMine ? '#fff' : colors.navy, fontSize: 13.5, lineHeight: 19 }}>
+                    {m.body}
+                  </Text>
+                  <Text style={{ color: m.isMine ? '#94A3B8' : '#9CA3AF', fontSize: 10, marginTop: 4, textAlign: 'right' }}>
+                    {formatChatTime(m.createdAt)}
+                    {m.isMine ? (m.readAt ? ' ✓✓' : ' ✓') : ''}
+                  </Text>
+                </View>
+              ),
+            )
+          )}
+        </ScrollView>
+      )}
+
+      {canSend ? (
+        <>
+          {/* Quick replies */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 42 }} contentContainerStyle={{ paddingHorizontal: 14, alignItems: 'center' }}>
+            {['See you at 10 AM!', 'Are you on your way?', 'Work looks great, thank you!'].map(qr => (
+              <TouchableOpacity
+                key={qr}
+                disabled={sending}
+                onPress={() => send(qr)}
+                style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 6, marginRight: 8 }}
+              >
+                <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>{qr}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Working message composer */}
+          <Row style={{ padding: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: colors.border }}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={() => send()}
+              placeholder="Type a message…"
+              placeholderTextColor="#9CA3AF"
               style={{
-                alignSelf: m.from === 'me' ? 'flex-end' : 'flex-start',
-                maxWidth: '80%',
-                backgroundColor: m.from === 'me' ? colors.navy : '#fff',
-                borderRadius: 18,
-                borderBottomRightRadius: m.from === 'me' ? 4 : 18,
-                borderBottomLeftRadius: m.from === 'them' ? 4 : 18,
-                paddingHorizontal: 13,
+                flex: 1,
+                backgroundColor: '#F1F5F9',
+                borderRadius: 22,
+                paddingHorizontal: 14,
                 paddingVertical: 10,
-                marginBottom: 8,
-                ...(m.from === 'them' ? shadow : {}),
-              }}
+                color: colors.navy,
+                marginRight: 8,
+                outlineStyle: 'none',
+              } as any}
+            />
+            <TouchableOpacity
+              disabled={sending}
+              onPress={() => send()}
+              style={{ backgroundColor: colors.green, opacity: sending ? 0.6 : 1, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 }}
             >
-              <Text style={{ color: m.from === 'me' ? '#fff' : colors.navy, fontSize: 13.5, lineHeight: 19 }}>{m.text}</Text>
-              {m.time && (
-                <Text style={{ color: m.from === 'me' ? '#94A3B8' : '#9CA3AF', fontSize: 10, marginTop: 4, textAlign: 'right' }}>
-                  {m.time}{m.from === 'me' ? ' ✓✓' : ''}
-                </Text>
-              )}
-            </View>
-          )
-        )}
-      </ScrollView>
-
-      {/* Quick replies */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 42 }} contentContainerStyle={{ paddingHorizontal: 14, alignItems: 'center' }}>
-        {['See you at 10 AM!', 'Does this include hinges?', 'Please share a photo'].map(qr => (
-          <TouchableOpacity
-            key={qr}
-            onPress={() => send(qr)}
-            style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 6, marginRight: 8 }}
-          >
-            <Text style={{ color: colors.navy, fontSize: 11.5, fontWeight: '700' }}>{qr}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      {/* Working message composer */}
-      <Row style={{ padding: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: colors.border }}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          onSubmitEditing={() => send()}
-          placeholder="Type a message…"
-          placeholderTextColor="#9CA3AF"
-          style={{
-            flex: 1,
-            backgroundColor: '#F1F5F9',
-            borderRadius: 22,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            color: colors.navy,
-            marginRight: 8,
-            outlineStyle: 'none',
-          } as any}
-        />
-        <TouchableOpacity
-          onPress={() => send()}
-          style={{ backgroundColor: colors.green, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10 }}
-        >
-          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Send</Text>
-        </TouchableOpacity>
-      </Row>
+              <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>
+                {sending ? '…' : 'Send'}
+              </Text>
+            </TouchableOpacity>
+          </Row>
+        </>
+      ) : (
+        <View style={{ padding: 14, backgroundColor: '#F1F5F9', borderTopWidth: 1, borderTopColor: colors.border }}>
+          <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+            🔒 This conversation is closed for new messages. Full history is preserved for dispute protection.
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
