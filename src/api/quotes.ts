@@ -1,4 +1,5 @@
 import { apiRequest } from './client';
+import type { ApiJobDispute } from './disputes';
 
 /**
  * Lossless BigInt kobo -> Naira string formatter (never converts BigInt to JS Number).
@@ -250,6 +251,7 @@ export interface ApiJob {
     comment: string | null;
     createdAt: string;
   } | null;
+  disputes?: ApiJobDispute[];
 }
 
 export const quotesApi = {

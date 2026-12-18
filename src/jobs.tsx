@@ -13,6 +13,7 @@ import {
   ApiCustomerRequest,
   requestsApi,
 } from './api/discovery';
+import { disputesApi } from './api/disputes';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import {
   ApiJob,
@@ -1402,6 +1403,10 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
   const [changeDeltaNaira, setChangeDeltaNaira] = useState('5000');
   const [changeDesc, setChangeDesc] = useState('');
   const [changeReason, setChangeReason] = useState('');
+  const [disputeReplyDrafts, setDisputeReplyDrafts] = useState<Record<string, string>>({});
+  const [disputeOpenFor, setDisputeOpenFor] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState('Customer unavailable / access issue');
+  const [disputeDesc, setDisputeDesc] = useState('');
 
   const loadJobs = async (autoPickTab = false) => {
     setLoading(true);
@@ -1581,6 +1586,51 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
     }
   };
 
+  const handleRespondDispute = async (jobId: string, disputeId: string) => {
+    if (busyJobId) return;
+    const text = (disputeReplyDrafts[disputeId] ?? '').trim();
+    if (text.length < 5) {
+      setErrorMsg('Please enter at least 5 characters for your dispute response.');
+      return;
+    }
+    setBusyJobId(disputeId);
+    setErrorMsg(null);
+    try {
+      await disputesApi.respond(disputeId, { responseText: text });
+      setDisputeReplyDrafts(prev => ({ ...prev, [disputeId]: '' }));
+      const refreshed = await jobsApi.getById(jobId);
+      replaceJob(refreshed);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not submit dispute response.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleOpenArtisanDispute = async (job: ApiJob) => {
+    if (busyJobId) return;
+    if (disputeDesc.trim().length < 10) {
+      setErrorMsg('Please describe the dispute issue in at least 10 characters.');
+      return;
+    }
+    setBusyJobId(`dispute_${job.id}`);
+    setErrorMsg(null);
+    try {
+      await disputesApi.open(job.id, {
+        reason: disputeReason,
+        description: disputeDesc.trim(),
+      });
+      setDisputeOpenFor(null);
+      setDisputeDesc('');
+      const refreshed = await jobsApi.getById(job.id);
+      replaceJob(refreshed);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not open dispute.');
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
   const activeJobs = jobs.filter(j =>
     ['IN_PROGRESS', 'COMPLETION_SUBMITTED', 'DISPUTED'].includes(j.status),
   );
@@ -1685,9 +1735,17 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                                 ? '● IN PROGRESS'
                                 : job.status === 'COMPLETION_SUBMITTED'
                                 ? '⏳ COMPLETION SUBMITTED'
+                                : job.status === 'DISPUTED'
+                                ? '⚖️ DISPUTED'
                                 : job.status
                             }
-                            color={job.status === 'IN_PROGRESS' ? colors.green : colors.blue}
+                            color={
+                              job.status === 'DISPUTED'
+                                ? colors.danger
+                                : job.status === 'IN_PROGRESS'
+                                ? colors.green
+                                : colors.blue
+                            }
                           />
                           <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 17 }}>
                             {formatKobo(job.agreedTotalKobo)}
@@ -1706,14 +1764,16 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                         <View style={{ marginTop: 14 }}>
                           <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
                             <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>
-                              {job.status === 'IN_PROGRESS'
+                              {job.status === 'DISPUTED'
+                                ? 'Flagged for Handygo operations review'
+                                : job.status === 'IN_PROGRESS'
                                 ? 'Work underway'
                                 : 'Waiting for customer confirmation'}
                             </Text>
-                            <Text style={{ color: colors.green, fontWeight: '800', fontSize: 12 }}>{pct}</Text>
+                            <Text style={{ color: job.status === 'DISPUTED' ? colors.danger : colors.green, fontWeight: '800', fontSize: 12 }}>{pct}</Text>
                           </Row>
                           <View style={{ height: 7, borderRadius: 4, backgroundColor: '#E5E7EB' }}>
-                            <View style={{ width: pct as any, height: 7, borderRadius: 4, backgroundColor: colors.green }} />
+                            <View style={{ width: pct as any, height: 7, borderRadius: 4, backgroundColor: job.status === 'DISPUTED' ? colors.danger : colors.green }} />
                           </View>
                         </View>
 
@@ -1916,7 +1976,7 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                               onPress={() => handleSubmitCompletion(job)}
                             />
                           </View>
-                        ) : (
+                        ) : job.status === 'COMPLETION_SUBMITTED' ? (
                           <View style={{ marginTop: 14, backgroundColor: '#EEF2FF', borderRadius: 14, padding: 12 }}>
                             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13 }}>
                               ⏳ Awaiting customer confirmation
@@ -1941,6 +2001,101 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                                 ))}
                               </Row>
                             )}
+                          </View>
+                        ) : null}
+
+                        {/* Live Dispute case card on this job */}
+                        {(job.disputes ?? []).length > 0 && (
+                          <View style={{ marginTop: 14, backgroundColor: '#FEF2F2', borderRadius: 14, padding: 12, borderWidth: 1.5, borderColor: '#FECACA' }}>
+                            <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 13.5, marginBottom: 8 }}>
+                              ⚖️ Dispute Case ({job.disputes!.length})
+                            </Text>
+                            {job.disputes!.map(d => {
+                              const canRespond =
+                                d.openedById !== session.id &&
+                                !d.respondedAt &&
+                                (d.status === 'OPEN' || d.status === 'UNDER_REVIEW');
+                              return (
+                                <View
+                                  key={d.id}
+                                  style={{ backgroundColor: '#fff', borderRadius: 12, padding: 11, marginBottom: 6, borderWidth: 1, borderColor: '#FEE2E2' }}
+                                >
+                                  <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, flex: 1, marginRight: 6 }}>
+                                      {d.reason}
+                                    </Text>
+                                    <Badge
+                                      text={d.status.replace(/_/g, ' ')}
+                                      color={
+                                        d.status === 'RESOLVED'
+                                          ? colors.greenDark
+                                          : d.status === 'UNDER_REVIEW'
+                                          ? colors.warn
+                                          : colors.danger
+                                      }
+                                    />
+                                  </Row>
+                                  <Text style={{ color: colors.navy, fontSize: 12, lineHeight: 17, marginTop: 5 }}>
+                                    {d.description}
+                                  </Text>
+                                  {d.responseText ? (
+                                    <View style={{ marginTop: 8, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 9, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                      <Text style={{ color: colors.muted, fontWeight: '800', fontSize: 10.5 }}>
+                                        YOUR SUBMITTED RESPONSE
+                                      </Text>
+                                      <Text style={{ color: colors.navy, fontSize: 12, marginTop: 2 }}>
+                                        "{d.responseText}"
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                  {d.outcome ? (
+                                    <View style={{ marginTop: 8, backgroundColor: '#F0FDF4', borderRadius: 10, padding: 9, borderWidth: 1, borderColor: '#BBF7D0' }}>
+                                      <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 10.5 }}>
+                                        ADMIN RESOLUTION
+                                      </Text>
+                                      <Text style={{ color: colors.navy, fontSize: 12, marginTop: 2 }}>
+                                        {d.outcome}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                  {canRespond && (
+                                    <View style={{ marginTop: 10 }}>
+                                      <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 11.5, marginBottom: 4 }}>
+                                        Submit your response for admin review
+                                      </Text>
+                                      <TextInput
+                                        value={disputeReplyDrafts[d.id] ?? ''}
+                                        onChangeText={v =>
+                                          setDisputeReplyDrafts(prev => ({ ...prev, [d.id]: v }))
+                                        }
+                                        placeholder="Share your side & resolution offer (min 5 chars)…"
+                                        placeholderTextColor="#94A3B8"
+                                        multiline
+                                        style={{
+                                          backgroundColor: '#F8FAFC',
+                                          borderRadius: 10,
+                                          borderWidth: 1,
+                                          borderColor: colors.border,
+                                          padding: 9,
+                                          color: colors.navy,
+                                          fontSize: 12,
+                                          marginBottom: 8,
+                                        }}
+                                      />
+                                      <Btn
+                                        title={
+                                          busyJobId === d.id
+                                            ? 'Submitting response…'
+                                            : 'Submit dispute response'
+                                        }
+                                        small
+                                        onPress={() => handleRespondDispute(job.id, d.id)}
+                                      />
+                                    </View>
+                                  )}
+                                </View>
+                              );
+                            })}
                           </View>
                         )}
 
@@ -2011,6 +2166,71 @@ export function ArtisanMyJobs({ nav }: { nav: Nav }) {
                             )}
                           </>
                         )}
+
+                        {/* Open dispute accordion for artisan (IN_PROGRESS / COMPLETION_SUBMITTED without open dispute) */}
+                        {['IN_PROGRESS', 'COMPLETION_SUBMITTED'].includes(job.status) &&
+                          !(job.disputes ?? []).some(
+                            d => d.status === 'OPEN' || d.status === 'UNDER_REVIEW',
+                          ) && (
+                            <>
+                              <TouchableOpacity
+                                onPress={() =>
+                                  setDisputeOpenFor(disputeOpenFor === job.id ? null : job.id)
+                                }
+                                style={{ marginTop: 10, alignItems: 'center', paddingVertical: 6 }}
+                              >
+                                <Text style={{ color: colors.danger, fontWeight: '700', fontSize: 12.5 }}>
+                                  {disputeOpenFor === job.id ? 'Hide dispute form ▲' : '⚖️ Report an issue / open dispute'}
+                                </Text>
+                              </TouchableOpacity>
+                              {disputeOpenFor === job.id && (
+                                <View style={{ marginTop: 8, backgroundColor: '#FEF2F2', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#FECACA' }}>
+                                  <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+                                    {[
+                                      'Customer unavailable / access issue',
+                                      'Scope disagreement',
+                                      'Safety concern',
+                                    ].map(r => (
+                                      <View key={r} style={{ marginBottom: 6 }}>
+                                        <Chip
+                                          label={r}
+                                          active={disputeReason === r}
+                                          onPress={() => setDisputeReason(r)}
+                                        />
+                                      </View>
+                                    ))}
+                                  </Row>
+                                  <TextInput
+                                    value={disputeDesc}
+                                    onChangeText={setDisputeDesc}
+                                    placeholder="Describe what happened (min 10 characters)…"
+                                    placeholderTextColor="#94A3B8"
+                                    multiline
+                                    style={{
+                                      backgroundColor: '#fff',
+                                      borderRadius: 10,
+                                      borderWidth: 1,
+                                      borderColor: '#FECACA',
+                                      padding: 9,
+                                      color: colors.navy,
+                                      fontSize: 12,
+                                      marginBottom: 8,
+                                    }}
+                                  />
+                                  <Btn
+                                    title={
+                                      busyJobId === `dispute_${job.id}`
+                                        ? 'Submitting dispute…'
+                                        : 'Submit dispute'
+                                    }
+                                    kind="danger"
+                                    small
+                                    onPress={() => handleOpenArtisanDispute(job)}
+                                  />
+                                </View>
+                              )}
+                            </>
+                          )}
                       </View>
                     );
                   })

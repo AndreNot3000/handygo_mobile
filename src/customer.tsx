@@ -15,6 +15,7 @@ import {
   requestsApi,
   savedArtisansStore,
 } from './api/discovery';
+import { disputesApi } from './api/disputes';
 import { pickAndUploadImage, resolveMediaUrl } from './api/media';
 import {
   ApiChatJobContext,
@@ -1072,7 +1073,12 @@ export function JobDetail({
   const [jobActionBusy, setJobActionBusy] = useState<string | null>(null);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [disputeReason, setDisputeReason] = useState('Work differs from scope');
-  const [disputeSent, setDisputeSent] = useState(false);
+  const [disputeDesc, setDisputeDesc] = useState('');
+  const [disputeEvidence, setDisputeEvidence] = useState<
+    Array<{ id: string; previewUrl: string }>
+  >([]);
+  const [disputeUploading, setDisputeUploading] = useState(false);
+  const [disputeReplyText, setDisputeReplyText] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -1217,6 +1223,78 @@ export function JobDetail({
       setActiveJob(updated);
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not cancel job.');
+    } finally {
+      setJobActionBusy(null);
+    }
+  };
+
+  const handleAddDisputePhoto = async () => {
+    if (disputeUploading || disputeEvidence.length >= 6) return;
+    setDisputeUploading(true);
+    setErrorMsg(null);
+    try {
+      const uploaded = await pickAndUploadImage('JOB_REQUEST');
+      if (uploaded) {
+        setDisputeEvidence(prev => [
+          ...prev,
+          { id: uploaded.id, previewUrl: uploaded.signedUrl || uploaded.url },
+        ]);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not upload evidence photo.');
+    } finally {
+      setDisputeUploading(false);
+    }
+  };
+
+  const handleOpenDispute = async () => {
+    if (!activeJob || jobActionBusy) return;
+    if (disputeDesc.trim().length < 10) {
+      setErrorMsg('Please describe the issue in at least 10 characters.');
+      return;
+    }
+    setJobActionBusy('open_dispute');
+    setErrorMsg(null);
+    setInfoBanner(null);
+    try {
+      await disputesApi.open(activeJob.id, {
+        reason: disputeReason,
+        description: disputeDesc.trim(),
+        evidenceMediaIds:
+          disputeEvidence.length > 0 ? disputeEvidence.map(e => e.id) : undefined,
+      });
+      setDisputeOpen(false);
+      setDisputeDesc('');
+      setDisputeEvidence([]);
+      setInfoBanner(
+        '⚖️ Dispute logged for Handygo operations review. The other party can now submit a response.',
+      );
+      await loadData();
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not open dispute.');
+    } finally {
+      setJobActionBusy(null);
+    }
+  };
+
+  const handleRespondDispute = async (disputeId: string) => {
+    if (!activeJob || jobActionBusy) return;
+    if (disputeReplyText.trim().length < 5) {
+      setErrorMsg('Please enter at least 5 characters for your response.');
+      return;
+    }
+    setJobActionBusy(`respond_${disputeId}`);
+    setErrorMsg(null);
+    setInfoBanner(null);
+    try {
+      await disputesApi.respond(disputeId, {
+        responseText: disputeReplyText.trim(),
+      });
+      setDisputeReplyText('');
+      setInfoBanner('✓ Your dispute response has been submitted for admin review.');
+      await loadData();
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not submit dispute response.');
     } finally {
       setJobActionBusy(null);
     }
@@ -1838,29 +1916,214 @@ export function JobDetail({
                 />
               )}
 
-              {/* Dispute / report accordion */}
-              <TouchableOpacity onPress={() => setDisputeOpen(!disputeOpen)} style={{ alignItems: 'center', paddingVertical: 8 }}>
-                <Text style={{ color: colors.danger, fontWeight: '700', fontSize: 13 }}>
-                  {disputeOpen ? 'Hide report form ▲' : '⚖️ Report a problem / open dispute'}
-                </Text>
-              </TouchableOpacity>
-              {disputeOpen && (
-                <View style={{ backgroundColor: '#FEF2F2', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#FECACA', marginTop: 4 }}>
-                  <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14, marginBottom: 8 }}>What went wrong?</Text>
-                  <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
-                    {['Work differs from scope', 'Artisan did not attend', 'Unexpected charges', 'Damage / safety'].map(r => (
-                      <Chip key={r} label={r} active={disputeReason === r} onPress={() => setDisputeReason(r)} />
-                    ))}
-                  </Row>
-                  {disputeSent ? (
-                    <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 12.5 }}>
-                      ✓ Case logged for admin review with job, quote & chat records attached.
-                    </Text>
-                  ) : (
-                    <Btn title="Submit dispute to support" kind="danger" small onPress={() => setDisputeSent(true)} />
-                  )}
+              {/* Live Disputes on this job */}
+              {(activeJob.disputes ?? []).length > 0 && (
+                <View style={{ backgroundColor: '#FEF2F2', borderRadius: 20, padding: 15, marginBottom: 14, borderWidth: 1.5, borderColor: '#FECACA', ...shadow }}>
+                  <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 14.5, marginBottom: 8 }}>
+                    ⚖️ Dispute Case ({activeJob.disputes!.length})
+                  </Text>
+                  {activeJob.disputes!.map(d => {
+                    const isOpener = d.openedById === session.id;
+                    const canRespond =
+                      !isOpener &&
+                      !d.respondedAt &&
+                      (d.status === 'OPEN' || d.status === 'UNDER_REVIEW');
+                    return (
+                      <View
+                        key={d.id}
+                        style={{
+                          backgroundColor: '#fff',
+                          borderRadius: 14,
+                          padding: 12,
+                          marginBottom: 8,
+                          borderWidth: 1,
+                          borderColor: '#FEE2E2',
+                        }}
+                      >
+                        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, flex: 1, marginRight: 8 }}>
+                            {d.reason}
+                          </Text>
+                          <Badge
+                            text={d.status.replace(/_/g, ' ')}
+                            color={
+                              d.status === 'RESOLVED'
+                                ? colors.greenDark
+                                : d.status === 'UNDER_REVIEW'
+                                ? colors.warn
+                                : colors.danger
+                            }
+                          />
+                        </Row>
+                        <Text style={{ color: colors.navy, fontSize: 12.5, lineHeight: 18, marginTop: 6 }}>
+                          {d.description}
+                        </Text>
+                        {d.evidenceMedia.length > 0 && (
+                          <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                            {d.evidenceMedia.map(m => (
+                              <View
+                                key={m.mediaAssetId}
+                                style={{ width: 64, height: 64, borderRadius: 10, overflow: 'hidden', marginRight: 8, marginBottom: 6, backgroundColor: '#F1F5F9' }}
+                              >
+                                <Image
+                                  source={{ uri: resolveMediaUrl(m.signedUrl || m.url) || m.url }}
+                                  style={{ width: '100%', height: '100%' }}
+                                />
+                              </View>
+                            ))}
+                          </Row>
+                        )}
+                        {d.responseText ? (
+                          <View style={{ marginTop: 8, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                            <Text style={{ color: colors.muted, fontWeight: '800', fontSize: 11 }}>
+                              COUNTER-PARTY RESPONSE
+                            </Text>
+                            <Text style={{ color: colors.navy, fontSize: 12.5, marginTop: 3 }}>
+                              "{d.responseText}"
+                            </Text>
+                          </View>
+                        ) : null}
+                        {d.outcome ? (
+                          <View style={{ marginTop: 8, backgroundColor: '#F0FDF4', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: '#BBF7D0' }}>
+                            <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 11 }}>
+                              ADMIN RESOLUTION
+                            </Text>
+                            <Text style={{ color: colors.navy, fontSize: 12.5, marginTop: 3 }}>
+                              {d.outcome}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {canRespond && (
+                          <View style={{ marginTop: 10 }}>
+                            <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12, marginBottom: 4 }}>
+                              Submit your response for admin review
+                            </Text>
+                            <TextInput
+                              value={disputeReplyText}
+                              onChangeText={setDisputeReplyText}
+                              placeholder="Explain your side clearly (min 5 characters)…"
+                              placeholderTextColor="#94A3B8"
+                              multiline
+                              style={{
+                                backgroundColor: '#F8FAFC',
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: colors.border,
+                                padding: 10,
+                                color: colors.navy,
+                                fontSize: 12.5,
+                                marginBottom: 8,
+                              }}
+                            />
+                            <Btn
+                              title={
+                                jobActionBusy === `respond_${d.id}`
+                                  ? 'Submitting response…'
+                                  : 'Submit response'
+                              }
+                              small
+                              onPress={() => handleRespondDispute(d.id)}
+                            />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
                 </View>
               )}
+
+              {/* Dispute / report accordion (only when eligible & no active dispute) */}
+              {['IN_PROGRESS', 'COMPLETION_SUBMITTED', 'COMPLETED'].includes(activeJob.status) &&
+                !(activeJob.disputes ?? []).some(
+                  d => d.status === 'OPEN' || d.status === 'UNDER_REVIEW',
+                ) && (
+                  <>
+                    <TouchableOpacity onPress={() => setDisputeOpen(!disputeOpen)} style={{ alignItems: 'center', paddingVertical: 8 }}>
+                      <Text style={{ color: colors.danger, fontWeight: '700', fontSize: 13 }}>
+                        {disputeOpen ? 'Hide report form ▲' : '⚖️ Report a problem / open dispute'}
+                      </Text>
+                    </TouchableOpacity>
+                    {disputeOpen && (
+                      <View style={{ backgroundColor: '#FEF2F2', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#FECACA', marginTop: 4 }}>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 14, marginBottom: 8 }}>What went wrong?</Text>
+                        <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                          {['Work differs from scope', 'Artisan did not attend', 'Unexpected charges', 'Damage / safety'].map(r => (
+                            <View key={r} style={{ marginBottom: 6 }}>
+                              <Chip label={r} active={disputeReason === r} onPress={() => setDisputeReason(r)} />
+                            </View>
+                          ))}
+                        </Row>
+                        <TextInput
+                          value={disputeDesc}
+                          onChangeText={setDisputeDesc}
+                          placeholder="Describe the issue in detail (min 10 characters)…"
+                          placeholderTextColor="#94A3B8"
+                          multiline
+                          numberOfLines={3}
+                          style={{
+                            backgroundColor: '#fff',
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: '#FECACA',
+                            padding: 10,
+                            color: colors.navy,
+                            fontSize: 12.5,
+                            minHeight: 72,
+                            textAlignVertical: 'top',
+                            marginBottom: 10,
+                          }}
+                        />
+                        <Row style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                          {disputeEvidence.map((p, idx) => (
+                            <TouchableOpacity
+                              key={p.id}
+                              onPress={() =>
+                                setDisputeEvidence(prev => prev.filter((_, i) => i !== idx))
+                              }
+                              style={{ width: 56, height: 56, borderRadius: 10, overflow: 'hidden', marginRight: 8, marginBottom: 6, backgroundColor: '#fff' }}
+                            >
+                              <Image
+                                source={{ uri: resolveMediaUrl(p.previewUrl) || p.previewUrl }}
+                                style={{ width: '100%', height: '100%' }}
+                              />
+                            </TouchableOpacity>
+                          ))}
+                          {disputeEvidence.length < 6 && (
+                            <TouchableOpacity
+                              disabled={disputeUploading}
+                              onPress={handleAddDisputePhoto}
+                              style={{
+                                height: 56,
+                                paddingHorizontal: 12,
+                                borderRadius: 10,
+                                borderWidth: 1.5,
+                                borderStyle: 'dashed',
+                                borderColor: colors.danger,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: '#fff',
+                              }}
+                            >
+                              <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 11.5 }}>
+                                {disputeUploading ? 'Uploading…' : '📷 + Evidence photo'}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </Row>
+                        <Btn
+                          title={
+                            jobActionBusy === 'open_dispute'
+                              ? 'Submitting dispute…'
+                              : 'Submit dispute to support'
+                          }
+                          kind="danger"
+                          small
+                          onPress={handleOpenDispute}
+                        />
+                      </View>
+                    )}
+                  </>
+                )}
             </>
           )}
         </View>

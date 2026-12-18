@@ -3,13 +3,22 @@ import { ScrollView, View, Text, TouchableOpacity, Switch, TextInput } from 'rea
 import { Nav } from './nav';
 import { colors } from './theme';
 import { pickAndUploadImage } from './api/media';
+import { ApiJobDispute, ApiSafetyReport, disputesApi } from './api/disputes';
 import { ApiServiceArea, profilesApi, taxonomyApi } from './api/profiles';
 import { Avatar, Badge, Btn, Chip, Row } from './ui';
 import { hydrateProfile, logoutSession, session, syncProfile } from './auth';
 
 const shadow: any = { boxShadow: '0 6px 18px rgba(11,26,87,0.07)', elevation: 2 };
 
-type Item = { icon: string; bg: string; label: string; sub?: string; tag?: string; toggle?: boolean };
+type Item = {
+  icon: string;
+  bg: string;
+  label: string;
+  sub?: string;
+  tag?: string;
+  toggle?: boolean;
+  onPress?: () => void;
+};
 
 const Group = ({ title, items }: { title: string; items: Item[] }) => {
   const [on, setOn] = useState<Record<string, boolean>>({ 'Push notifications': true });
@@ -18,7 +27,12 @@ const Group = ({ title, items }: { title: string; items: Item[] }) => {
       <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.8, marginBottom: 8 }}>{title.toUpperCase()}</Text>
       <View style={{ backgroundColor: '#fff', borderRadius: 18, overflow: 'hidden', ...shadow }}>
         {items.map((it, i) => (
-          <TouchableOpacity key={it.label} activeOpacity={it.toggle ? 1 : 0.7} style={{ flexDirection: 'row', alignItems: 'center', padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: '#F1F5F9' }}>
+          <TouchableOpacity
+            key={it.label}
+            activeOpacity={it.toggle ? 1 : 0.7}
+            onPress={it.toggle ? undefined : it.onPress}
+            style={{ flexDirection: 'row', alignItems: 'center', padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: '#F1F5F9' }}
+          >
             <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: it.bg, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Text style={{ fontSize: 18 }}>{it.icon}</Text></View>
             <View style={{ flex: 1 }}>
               <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14.5 }}>{it.label}</Text>
@@ -56,6 +70,15 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [statusErr, setStatusErr] = useState<string | null>(null);
 
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [myDisputes, setMyDisputes] = useState<ApiJobDispute[]>([]);
+  const [myReports, setMyReports] = useState<ApiSafetyReport[]>([]);
+  const [reportTargetType, setReportTargetType] = useState<'USER' | 'JOB' | 'MESSAGE' | 'REVIEW'>('USER');
+  const [reportTargetId, setReportTargetId] = useState('');
+  const [reportReason, setReportReason] = useState('Harassment / abusive behaviour');
+  const [reportDesc, setReportDesc] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+
   useEffect(() => {
     hydrateProfile().then(prof => {
       if (!prof) return;
@@ -70,7 +93,40 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
       setArtisanAreas(prof.artisan?.areas.map(a => a.name) ?? []);
     });
     taxonomyApi.getServiceAreas('Ibadan').then(setAreasList).catch(() => {});
+    disputesApi.listMine().then(setMyDisputes).catch(() => {});
+    disputesApi.listMySafetyReports().then(setMyReports).catch(() => {});
   }, []);
+
+  const handleSubmitSafetyReport = async () => {
+    if (reportBusy) return;
+    if (reportTargetId.trim().length < 2) {
+      setStatusErr('Enter the user, job, message, or review reference you are reporting.');
+      return;
+    }
+    if (reportDesc.trim().length < 10) {
+      setStatusErr('Please describe the safety issue in at least 10 characters.');
+      return;
+    }
+    setReportBusy(true);
+    setStatusMsg(null);
+    setStatusErr(null);
+    try {
+      const created = await disputesApi.submitSafetyReport({
+        targetType: reportTargetType,
+        targetId: reportTargetId.trim(),
+        reason: reportReason,
+        description: reportDesc.trim(),
+      });
+      setMyReports(prev => [created, ...prev]);
+      setReportTargetId('');
+      setReportDesc('');
+      setStatusMsg('✓ Safety report submitted to Handygo Trust & Safety.');
+    } catch (e: any) {
+      setStatusErr(e?.message || 'Could not submit safety report.');
+    } finally {
+      setReportBusy(false);
+    }
+  };
 
   const initials = name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'HG';
   const stats = isC ? [['3', 'Jobs posted'], ['2', 'Completed'], ['4', 'Saved']] : [['4.8 ★', 'Rating'], ['57', 'Jobs done'], ['96%', 'Response']];
@@ -260,9 +316,149 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
         ]} />
         <Group title="Support" items={[
           { icon: '🛟', bg: '#DCFCE7', label: 'Help centre' },
-          { icon: '⚖️', bg: '#FEF3C7', label: 'Disputes & reports' },
+          {
+            icon: '⚖️',
+            bg: '#FEF3C7',
+            label: 'Disputes & reports',
+            sub: `${myDisputes.length} dispute${myDisputes.length === 1 ? '' : 's'} · ${myReports.length} report${myReports.length === 1 ? '' : 's'}`,
+            tag: myDisputes.some(d => d.status === 'OPEN' || d.status === 'UNDER_REVIEW')
+              ? 'OPEN'
+              : undefined,
+            onPress: () => setSafetyOpen(v => !v),
+          },
           { icon: '📄', bg: '#E5E7EB', label: 'Terms & policies' },
         ]} />
+
+        {safetyOpen && (
+          <View style={{ marginHorizontal: 20, marginTop: 14, backgroundColor: '#fff', borderRadius: 20, padding: 16, borderWidth: 1.5, borderColor: '#FDE68A', ...shadow }}>
+            <Row style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>
+                🛡️ Disputes & Safety Reports
+              </Text>
+              <TouchableOpacity onPress={() => setSafetyOpen(false)}>
+                <Text style={{ color: colors.muted, fontWeight: '800', fontSize: 12 }}>Close ✕</Text>
+              </TouchableOpacity>
+            </Row>
+
+            <Text style={{ color: colors.muted, fontSize: 11.5, fontWeight: '800', marginBottom: 6 }}>
+              MY JOB DISPUTES ({myDisputes.length})
+            </Text>
+            {myDisputes.length === 0 ? (
+              <Text style={{ color: colors.muted, fontSize: 12.5, marginBottom: 12 }}>
+                No disputes opened yet. You can open a dispute directly from any active job.
+              </Text>
+            ) : (
+              myDisputes.map(d => (
+                <View
+                  key={d.id}
+                  style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 11, marginBottom: 8, borderWidth: 1, borderColor: '#E2E8F0' }}
+                >
+                  <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13, flex: 1, marginRight: 6 }}>
+                      {d.job?.title || 'Job dispute'}
+                    </Text>
+                    <Badge
+                      text={d.status.replace(/_/g, ' ')}
+                      color={
+                        d.status === 'RESOLVED'
+                          ? colors.greenDark
+                          : d.status === 'UNDER_REVIEW'
+                          ? colors.warn
+                          : colors.danger
+                      }
+                    />
+                  </Row>
+                  <Text style={{ color: colors.muted, fontSize: 12, marginTop: 3 }}>
+                    {d.reason} — {d.description}
+                  </Text>
+                  {d.outcome ? (
+                    <Text style={{ color: colors.greenDark, fontSize: 11.5, fontWeight: '700', marginTop: 4 }}>
+                      Resolution: {d.outcome}
+                    </Text>
+                  ) : null}
+                </View>
+              ))
+            )}
+
+            <View style={{ marginTop: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5, marginBottom: 8 }}>
+                Report a safety or conduct issue
+              </Text>
+              <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+                {(['USER', 'JOB', 'MESSAGE', 'REVIEW'] as const).map(t => (
+                  <View key={t} style={{ marginBottom: 6 }}>
+                    <Chip
+                      label={t}
+                      active={reportTargetType === t}
+                      onPress={() => setReportTargetType(t)}
+                    />
+                  </View>
+                ))}
+              </Row>
+              <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+                {[
+                  'Harassment / abusive behaviour',
+                  'Fraud / off-platform scam',
+                  'Safety hazard',
+                  'Spam / fake review',
+                ].map(r => (
+                  <View key={r} style={{ marginBottom: 6 }}>
+                    <Chip
+                      label={r}
+                      active={reportReason === r}
+                      onPress={() => setReportReason(r)}
+                    />
+                  </View>
+                ))}
+              </Row>
+              <TextInput
+                value={reportTargetId}
+                onChangeText={setReportTargetId}
+                placeholder="Reference (e.g. artisan name, job ID, or message ref)"
+                placeholderTextColor="#94A3B8"
+                style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, color: colors.navy, fontSize: 12.5, marginBottom: 8 }}
+              />
+              <TextInput
+                value={reportDesc}
+                onChangeText={setReportDesc}
+                placeholder="Describe what happened (min 10 characters)…"
+                placeholderTextColor="#94A3B8"
+                multiline
+                style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, color: colors.navy, fontSize: 12.5, minHeight: 64, textAlignVertical: 'top', marginBottom: 10 }}
+              />
+              <Btn
+                title={reportBusy ? 'Submitting report…' : 'Submit safety report'}
+                kind="danger"
+                small
+                onPress={handleSubmitSafetyReport}
+              />
+            </View>
+
+            {myReports.length > 0 && (
+              <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '800', marginBottom: 6 }}>
+                  MY SAFETY REPORTS ({myReports.length})
+                </Text>
+                {myReports.map(rep => (
+                  <View
+                    key={rep.id}
+                    style={{ backgroundColor: '#FEF2F2', borderRadius: 10, padding: 9, marginBottom: 6 }}
+                  >
+                    <Row style={{ justifyContent: 'space-between' }}>
+                      <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 12 }}>
+                        {rep.targetType} · {rep.reason}
+                      </Text>
+                      <Badge text={rep.status} color={colors.danger} />
+                    </Row>
+                    <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 2 }}>
+                      {rep.description}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
         <TouchableOpacity onPress={async () => { await logoutSession(); nav.reset('welcome'); }} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
           <Text style={{ color: colors.danger, fontWeight: '800' }}>↪  Log out</Text>
