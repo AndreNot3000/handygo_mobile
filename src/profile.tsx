@@ -4,6 +4,7 @@ import { Nav } from './nav';
 import { colors } from './theme';
 import { pickAndUploadImage } from './api/media';
 import { ApiJobDispute, ApiSafetyReport, disputesApi } from './api/disputes';
+import { notificationsApi } from './api/notifications';
 import { ApiServiceArea, profilesApi, taxonomyApi } from './api/profiles';
 import { Avatar, Badge, Btn, Chip, Row } from './ui';
 import { hydrateProfile, logoutSession, session, syncProfile } from './auth';
@@ -17,6 +18,8 @@ type Item = {
   sub?: string;
   tag?: string;
   toggle?: boolean;
+  toggleValue?: boolean;
+  onToggle?: (val: boolean) => void;
   onPress?: () => void;
 };
 
@@ -40,7 +43,14 @@ const Group = ({ title, items }: { title: string; items: Item[] }) => {
             </View>
             {it.tag && <View style={{ marginRight: 8 }}><Badge text={it.tag} color={it.tag === 'ACTIVE' || it.tag === 'Verified' ? colors.green : colors.warn} /></View>}
             {it.toggle
-              ? <Switch value={!!on[it.label]} onValueChange={v => setOn({ ...on, [it.label]: v })} trackColor={{ true: colors.green, false: '#D1D5DB' }} />
+              ? <Switch
+                  value={it.toggleValue !== undefined ? it.toggleValue : !!on[it.label]}
+                  onValueChange={v => {
+                    if (it.onToggle) it.onToggle(v);
+                    else setOn({ ...on, [it.label]: v });
+                  }}
+                  trackColor={{ true: colors.green, false: '#D1D5DB' }}
+                />
               : <Text style={{ color: '#9CA3AF', fontSize: 20 }}>›</Text>}
           </TouchableOpacity>
         ))}
@@ -78,6 +88,8 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
   const [reportReason, setReportReason] = useState('Harassment / abusive behaviour');
   const [reportDesc, setReportDesc] = useState('');
   const [reportBusy, setReportBusy] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(true);
+  const [reviewRemindersEnabled, setReviewRemindersEnabled] = useState(true);
 
   useEffect(() => {
     hydrateProfile().then(prof => {
@@ -95,7 +107,32 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
     taxonomyApi.getServiceAreas('Ibadan').then(setAreasList).catch(() => {});
     disputesApi.listMine().then(setMyDisputes).catch(() => {});
     disputesApi.listMySafetyReports().then(setMyReports).catch(() => {});
+    notificationsApi
+      .getPreferences()
+      .then(res => {
+        setPushEnabled(res.preferences.pushEnabled);
+        setReviewRemindersEnabled(res.preferences.reviewRemindersEnabled);
+      })
+      .catch(() => {});
   }, []);
+
+  const handleTogglePush = async (val: boolean) => {
+    setPushEnabled(val);
+    try {
+      await notificationsApi.updatePreferences({ pushEnabled: val });
+    } catch {
+      setPushEnabled(!val);
+    }
+  };
+
+  const handleToggleReviewReminders = async (val: boolean) => {
+    setReviewRemindersEnabled(val);
+    try {
+      await notificationsApi.updatePreferences({ reviewRemindersEnabled: val });
+    } catch {
+      setReviewRemindersEnabled(!val);
+    }
+  };
 
   const handleSubmitSafetyReport = async () => {
     if (reportBusy) return;
@@ -310,7 +347,23 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
         )}
 
         <Group title="Preferences" items={[
-          { icon: '🔔', bg: '#FEE2E2', label: 'Push notifications', toggle: true },
+          {
+            icon: '🔔',
+            bg: '#FEE2E2',
+            label: 'Push notifications',
+            sub: 'Critical job & dispute alerts stay active',
+            toggle: true,
+            toggleValue: pushEnabled,
+            onToggle: handleTogglePush,
+          },
+          {
+            icon: '⭐',
+            bg: '#FEF3C7',
+            label: 'Review reminders',
+            toggle: true,
+            toggleValue: reviewRemindersEnabled,
+            onToggle: handleToggleReviewReminders,
+          },
           { icon: '🌍', bg: '#E0F2FE', label: 'Language', sub: 'English (Nigeria)' },
           { icon: '🔒', bg: '#E5E7EB', label: 'Privacy & consent' },
         ]} />
@@ -460,7 +513,15 @@ export function ProfileScreen({ nav, role }: { nav: Nav; role: 'customer' | 'art
           </View>
         )}
 
-        <TouchableOpacity onPress={async () => { await logoutSession(); nav.reset('welcome'); }} activeOpacity={0.8} style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}>
+        <TouchableOpacity
+          onPress={async () => {
+            await notificationsApi.deactivateAllDeviceTokens();
+            await logoutSession();
+            nav.reset('welcome');
+          }}
+          activeOpacity={0.8}
+          style={{ marginHorizontal: 20, marginTop: 24, borderRadius: 16, borderWidth: 1.5, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingVertical: 14, alignItems: 'center' }}
+        >
           <Text style={{ color: colors.danger, fontWeight: '800' }}>↪  Log out</Text>
         </TouchableOpacity>
         <Text style={{ textAlign: 'center', color: '#9CA3AF', fontSize: 11, marginTop: 14 }}>handygo · Find. Book. Get It Done · v0.1</Text>

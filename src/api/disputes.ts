@@ -13,12 +13,14 @@ export interface ApiJobDispute {
   reason: string;
   description: string;
   evidenceMedia: ApiDisputeMedia[];
-  status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
+  status: 'OPEN' | 'AWAITING_RESPONSE' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED' | 'CLOSED';
+  responseDeadlineAt?: string | null;
   responseText: string | null;
   respondedById: string | null;
   respondedAt: string | null;
   responseMedia: ApiDisputeMedia[];
   outcome: string | null;
+  resolutionNotes?: string | null;
   resolvedById: string | null;
   resolvedAt: string | null;
   createdAt: string;

@@ -44,6 +44,10 @@ function iconForType(type: string): { icon: string; bg: string } {
       return { icon: '⚖️', bg: '#FEF3C7' };
     case 'NEW_MESSAGE':
       return { icon: '💬', bg: '#E0F2FE' };
+    case 'REVIEW_RECEIVED':
+      return { icon: '⭐', bg: '#FEF3C7' };
+    case 'DISPUTE_UPDATED':
+      return { icon: '⚖️', bg: '#FEE2E2' };
     default:
       return { icon: '🔔', bg: '#EEF2FF' };
   }
@@ -130,6 +134,16 @@ export function NotificationsScreen({ nav }: { nav: Nav }) {
       if (session.role === 'customer') {
         nav.push('jobDetail', { jobId: n.entityId });
       } else {
+        nav.reset('artisanTabs');
+      }
+      return;
+    }
+    if (n.entityType === 'DISPUTE') {
+      const linkedJobId =
+        typeof n.metadata?.jobId === 'string' ? n.metadata.jobId : undefined;
+      if (session.role === 'customer' && linkedJobId) {
+        nav.push('jobDetail', { jobId: linkedJobId });
+      } else if (session.role === 'artisan') {
         nav.reset('artisanTabs');
       }
     }

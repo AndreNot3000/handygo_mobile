@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Image,
   ScrollView,
   Text,
@@ -1272,6 +1273,7 @@ export function JobDetail({
       await loadData();
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not open dispute.');
+      if (e?.status === 409) await loadData();
     } finally {
       setJobActionBusy(null);
     }
@@ -1295,6 +1297,7 @@ export function JobDetail({
       await loadData();
     } catch (e: any) {
       setErrorMsg(e?.message || 'Could not submit dispute response.');
+      if (e?.status === 409) await loadData();
     } finally {
       setJobActionBusy(null);
     }
@@ -2512,44 +2515,78 @@ export function Chat({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const scrollRef = useRef<any>(null);
+  const pollInFlightRef = useRef(false);
+  const appActiveRef = useRef(true);
+  const pendingClientMsgIdRef = useRef<string | null>(null);
 
   const loadThread = async (silent = false) => {
     if (!jobId) return;
+    if (silent && (pollInFlightRef.current || !appActiveRef.current)) return;
+    pollInFlightRef.current = true;
     if (!silent) setLoading(true);
     try {
       const res = await messagesApi.listForJob(jobId, { limit: 100 });
       setJobCtx(res.job);
-      setMsgs(res.messages);
+      setMsgs(prev => {
+        const byId = new Map<string, ApiMessage>();
+        for (const m of res.messages) byId.set(m.id, m);
+        // Preserve exact chronological order from backend response
+        if (prev.length === res.messages.length && prev.every((m, idx) => m.id === res.messages[idx]?.id && m.readAt === res.messages[idx]?.readAt)) {
+          return prev;
+        }
+        return Array.from(byId.values());
+      });
       if (!silent) setErrorMsg(null);
     } catch (e: any) {
       if (!silent) setErrorMsg(e?.message || 'Could not load conversation.');
     } finally {
+      pollInFlightRef.current = false;
       if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (!jobId) return;
+    const sub = AppState.addEventListener('change', state => {
+      appActiveRef.current = state === 'active';
+      if (state === 'active') {
+        void loadThread(true);
+      }
+    });
     loadThread(false);
     const timer = setInterval(() => {
-      loadThread(true);
+      void loadThread(true);
     }, 4000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [jobId]);
 
   const send = async (textOverride?: string) => {
     if (!jobId || sending) return;
     const body = (textOverride ?? draft).trim();
     if (!body) return;
+    // Reuse a stable clientMessageId across retries of the same draft to prevent duplicates
+    const clientMsgId = textOverride
+      ? `qr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      : (pendingClientMsgIdRef.current ??= `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setSending(true);
     setErrorMsg(null);
     try {
-      const created = await messagesApi.send(jobId, body);
+      const created = await messagesApi.send(jobId, body, clientMsgId);
       setMsgs(prev => (prev.some(m => m.id === created.id) ? prev : [...prev, created]));
-      if (!textOverride) setDraft('');
+      if (!textOverride) {
+        pendingClientMsgIdRef.current = null;
+        setDraft('');
+      }
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
     } catch (e: any) {
-      setErrorMsg(e?.message || 'Could not send message.');
+      setErrorMsg(e?.message || 'Could not send message. Tap Send to retry safely.');
+      if (e?.status === 409) {
+        pendingClientMsgIdRef.current = null;
+        void loadThread(true);
+      }
     } finally {
       setSending(false);
     }

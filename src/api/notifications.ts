@@ -14,6 +14,14 @@ export interface ApiNotification {
   createdAt: string;
 }
 
+export interface ApiNotificationPreferences {
+  userId: string;
+  marketingEnabled: boolean;
+  productUpdatesEnabled: boolean;
+  reviewRemindersEnabled: boolean;
+  pushEnabled: boolean;
+}
+
 export const notificationsApi = {
   async list(params?: {
     unreadOnly?: boolean;
@@ -47,6 +55,34 @@ export const notificationsApi = {
     });
   },
 
+  async getPreferences(): Promise<{
+    preferences: ApiNotificationPreferences;
+    criticalAlertsAlwaysEnabled: boolean;
+  }> {
+    return apiRequest('/notifications/preferences', { auth: true });
+  },
+
+  async updatePreferences(
+    patch: Partial<
+      Pick<
+        ApiNotificationPreferences,
+        | 'marketingEnabled'
+        | 'productUpdatesEnabled'
+        | 'reviewRemindersEnabled'
+        | 'pushEnabled'
+      >
+    >,
+  ): Promise<{
+    preferences: ApiNotificationPreferences;
+    criticalAlertsAlwaysEnabled: boolean;
+  }> {
+    return apiRequest('/notifications/preferences', {
+      method: 'PATCH',
+      auth: true,
+      body: JSON.stringify(patch),
+    });
+  },
+
   async registerDeviceToken(token: string): Promise<void> {
     if (Platform.OS === 'web') return;
     const platform = Platform.OS === 'ios' ? 'ios' : 'android';
@@ -54,6 +90,13 @@ export const notificationsApi = {
       method: 'POST',
       auth: true,
       body: JSON.stringify({ token, platform }),
+    }).catch(() => {});
+  },
+
+  async deactivateAllDeviceTokens(): Promise<void> {
+    await apiRequest('/notifications/device-tokens/deactivate-all', {
+      method: 'POST',
+      auth: true,
     }).catch(() => {});
   },
 };

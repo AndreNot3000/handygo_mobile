@@ -30,6 +30,7 @@ export interface ApiMessage {
   jobId: string;
   type: 'TEXT' | 'SYSTEM';
   body: string;
+  clientMessageId?: string | null;
   senderId: string | null;
   isMine: boolean;
   sender: {
@@ -69,16 +70,31 @@ export const messagesApi = {
 
   async listForJob(
     jobId: string,
-    params?: { page?: number; limit?: number; after?: string },
+    params?: {
+      page?: number;
+      limit?: number;
+      after?: string;
+      cursor?: string;
+      before?: string;
+    },
   ): Promise<{
     job: ApiChatJobContext;
     messages: ApiMessage[];
-    meta: { page: number; limit: number; total: number; totalPages: number };
+    meta: {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+      hasMore?: boolean;
+      nextCursor?: string | null;
+    };
   }> {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.after) qs.set('after', params.after);
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    if (params?.before) qs.set('before', params.before);
     const q = qs.toString();
     return apiRequest(
       `/jobs/${encodeURIComponent(jobId)}/messages${q ? `?${q}` : ''}`,
@@ -86,13 +102,20 @@ export const messagesApi = {
     );
   },
 
-  async send(jobId: string, body: string): Promise<ApiMessage> {
+  async send(
+    jobId: string,
+    body: string,
+    clientMessageId?: string,
+  ): Promise<ApiMessage> {
     const res = await apiRequest<{ message: ApiMessage }>(
       `/jobs/${encodeURIComponent(jobId)}/messages`,
       {
         method: 'POST',
         auth: true,
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({
+          body,
+          ...(clientMessageId ? { clientMessageId } : {}),
+        }),
       },
     );
     return res.message;
