@@ -31,6 +31,7 @@ import {
   jobsApi,
   quotesApi,
 } from './api/quotes';
+import { ApiReview, reviewsApi } from './api/reviews';
 import { storage } from './api/storage';
 import { session } from './auth';
 import { Nav } from './nav';
@@ -115,6 +116,7 @@ const CurvedHero = ({
 
 export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
   const [artisan, setArtisan] = useState<ApiPublicArtisan | null>(null);
+  const [liveReviews, setLiveReviews] = useState<ApiReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -126,11 +128,15 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
     Promise.all([
       discoveryApi.getPublicArtisan(id),
       savedArtisansStore.getIds(session.id),
+      reviewsApi.listForArtisan(id, { limit: 20 }).catch(() => null),
     ])
-      .then(([prof, savedIds]) => {
+      .then(([prof, savedIds, revRes]) => {
         if (!alive) return;
         setArtisan(prof);
         setSaved(savedIds.includes(prof.id));
+        if (revRes) {
+          setLiveReviews(revRes.reviews);
+        }
       })
       .catch((e: any) => {
         if (alive) setError(e?.message || 'Artisan profile could not be loaded.');
@@ -336,32 +342,85 @@ export function ArtisanDetail({ nav, id }: { nav: Nav; id: string }) {
             </>
           )}
 
-          {/* Reviews */}
+          {/* Reviews (live from GET /api/v1/artisans/:id/reviews) */}
           <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
             <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 16 }}>Customer reviews</Text>
             <Text style={{ color: colors.muted, fontSize: 12 }}>{artisan.ratingCount} total</Text>
           </Row>
-          {artisan.recentReviews.length === 0 ? (
+          {liveReviews.length === 0 && artisan.recentReviews.length === 0 ? (
             <View style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 14, ...shadow }}>
               <Muted>No completed-job reviews yet. Verified reviews appear here once jobs are completed.</Muted>
             </View>
           ) : (
-            artisan.recentReviews.map(rev => (
+            (liveReviews.length > 0
+              ? liveReviews
+              : artisan.recentReviews.map(r => ({
+                  id: r.id,
+                  jobId: '',
+                  rating: r.rating,
+                  tags: [] as string[],
+                  comment: r.comment,
+                  authorName: r.authorName,
+                  authorPhotoUrl: null,
+                  jobTitle: '',
+                  categoryName: '',
+                  areaName: '',
+                  verifiedJob: true,
+                  createdAt: r.createdAt,
+                }))
+            ).map(rev => (
               <View key={rev.id} style={{ backgroundColor: '#fff', borderRadius: 18, padding: 14, marginBottom: 12, ...shadow }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Row>
-                    <Avatar initials={rev.authorName.slice(0, 2).toUpperCase()} size={32} />
-                    <View style={{ marginLeft: 10 }}>
-                      <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>{rev.authorName}</Text>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <Row style={{ flex: 1, marginRight: 8 }}>
+                    <Avatar
+                      initials={initialsFrom(rev.authorName)}
+                      photoUrl={rev.authorPhotoUrl}
+                      size={34}
+                    />
+                    <View style={{ marginLeft: 10, flex: 1 }}>
+                      <Row style={{ alignItems: 'center' }}>
+                        <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 13.5 }}>
+                          {rev.authorName}
+                        </Text>
+                        {rev.verifiedJob && (
+                          <Text style={{ color: colors.greenDark, fontSize: 10.5, fontWeight: '800', marginLeft: 6 }}>
+                            ✓ Verified job
+                          </Text>
+                        )}
+                      </Row>
                       <Text style={{ color: colors.muted, fontSize: 11 }}>
+                        {rev.jobTitle ? `${rev.jobTitle} · ` : ''}
                         {new Date(rev.createdAt).toLocaleDateString()}
                       </Text>
                     </View>
                   </Row>
                   <Stars rating={rev.rating} />
                 </Row>
+                {rev.tags.length > 0 && (
+                  <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                    {rev.tags.map(t => (
+                      <View
+                        key={t}
+                        style={{
+                          backgroundColor: '#EEF2FF',
+                          borderRadius: 10,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          marginRight: 6,
+                          marginBottom: 4,
+                        }}
+                      >
+                        <Text style={{ color: colors.blue, fontSize: 10.5, fontWeight: '700' }}>
+                          {t}
+                        </Text>
+                      </View>
+                    ))}
+                  </Row>
+                )}
                 {rev.comment && (
-                  <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginTop: 8 }}>{rev.comment}</Text>
+                  <Text style={{ color: colors.navy, fontSize: 13, lineHeight: 19, marginTop: 6 }}>
+                    {rev.comment}
+                  </Text>
                 )}
               </View>
             ))
@@ -1657,11 +1716,33 @@ export function JobDetail({
                       }
                       onPress={handleConfirmCompletion}
                     />
+                  ) : activeJob.review ? (
+                    <View style={{ backgroundColor: '#F0FDF4', borderRadius: 12, padding: 11, borderWidth: 1, borderColor: '#BBF7D0' }}>
+                      <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ color: colors.greenDark, fontWeight: '800', fontSize: 13 }}>
+                          ✓ Your verified review
+                        </Text>
+                        <Stars rating={activeJob.review.rating} />
+                      </Row>
+                      {activeJob.review.comment ? (
+                        <Text style={{ color: colors.navy, fontSize: 12.5, marginTop: 4 }}>
+                          "{activeJob.review.comment}"
+                        </Text>
+                      ) : null}
+                    </View>
                   ) : (
                     <Btn
                       title="★ Rate & review artisan"
                       kind="outline"
-                      onPress={() => nav.push('review')}
+                      onPress={() =>
+                        nav.push('review', {
+                          jobId: activeJob.id,
+                          artisanId: activeJob.artisan.id,
+                          artisanName: activeJob.artisan.displayName,
+                          artisanPhotoUrl: activeJob.artisan.photoUrl,
+                          jobTitle: activeJob.request.title,
+                        })
+                      }
                     />
                   )}
                 </View>
@@ -1789,65 +1870,168 @@ export function JobDetail({
 }
 
 /* ============================================================
-   4. REVIEW SCREEN
+   4. REVIEW SCREEN (LIVE VERIFIED REVIEWS API)
    ============================================================ */
 
-export function Review({ nav }: { nav: Nav }) {
+export function Review({
+  nav,
+  params,
+}: {
+  nav: Nav;
+  params?: {
+    jobId?: string;
+    artisanId?: string;
+    artisanName?: string;
+    artisanPhotoUrl?: string | null;
+    jobTitle?: string;
+  };
+}) {
+  const jobId = params?.jobId || '';
+  const artisanId = params?.artisanId || '';
+  const artisanName = params?.artisanName || 'Artisan';
+  const jobTitle = params?.jobTitle || 'Completed job';
+
   const [r, setR] = useState(5);
   const [tags, setTags] = useState<string[]>(['On time', 'Neat work']);
-  const [text, setText] = useState('Neat work, arrived on time and cleaned up afterward.');
+  const [text, setText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submittedStats, setSubmittedStats] = useState<{
+    ratingAvg: number;
+    ratingCount: number;
+  } | null>(null);
+
   const labels = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent!'];
   const allTags = ['On time', 'Neat work', 'Fair price', 'Polite', 'Great communication'];
-  const toggleTag = (t: string) => setTags(prev => (prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]));
+  const toggleTag = (t: string) =>
+    setTags(prev => (prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]));
+
+  const handleSubmit = async () => {
+    if (submitting) return;
+    if (!jobId) {
+      setErrorMsg('Missing completed job reference. Open a completed job from My Jobs to review.');
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await reviewsApi.submit(jobId, {
+        rating: r,
+        tags,
+        comment: text.trim() || undefined,
+      });
+      setSubmittedStats({
+        ratingAvg: res.artisanStats.ratingAvg,
+        ratingCount: res.artisanStats.ratingCount,
+      });
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not submit review.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <CurvedHero title="Rate Your Artisan" subtitle="Fix damaged kitchen cabinet" onBack={nav.pop} bottomPad={18} />
+      <CurvedHero title="Rate Your Artisan" subtitle={jobTitle} onBack={nav.pop} bottomPad={18} />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 14, paddingBottom: 30 }}>
-        <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 24, padding: 20, alignItems: 'center', ...shadow }}>
-          <Avatar initials="AO" size={76} />
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 19, marginTop: 10 }}>Adebayo Ogunleye</Text>
-          <Muted>How was your experience?</Muted>
+        {submittedStats ? (
+          <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 24, padding: 22, alignItems: 'center', ...shadow }}>
+            <Text style={{ fontSize: 44 }}>🎉</Text>
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 20, marginTop: 10 }}>
+              Verified review published!
+            </Text>
+            <Muted style={{ textAlign: 'center', marginTop: 6 }}>
+              Thank you for rating {artisanName}. Their live reputation is now{' '}
+              ★ {submittedStats.ratingAvg.toFixed(1)} ({submittedStats.ratingCount} verified review
+              {submittedStats.ratingCount === 1 ? '' : 's'}).
+            </Muted>
+            {artisanId ? (
+              <Btn
+                title={`View ${artisanName}'s profile`}
+                style={{ alignSelf: 'stretch', marginTop: 18 }}
+                onPress={() => nav.push('artisanDetail', { id: artisanId })}
+              />
+            ) : null}
+            <Btn
+              title="Back to Home"
+              kind="outline"
+              style={{ alignSelf: 'stretch', marginTop: 10 }}
+              onPress={() => nav.reset('customerTabs')}
+            />
+          </View>
+        ) : (
+          <View style={{ marginHorizontal: 20, backgroundColor: '#fff', borderRadius: 24, padding: 20, alignItems: 'center', ...shadow }}>
+            <Avatar
+              initials={initialsFrom(artisanName)}
+              photoUrl={params?.artisanPhotoUrl}
+              size={76}
+            />
+            <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 19, marginTop: 10 }}>
+              {artisanName}
+            </Text>
+            <Muted>How was your experience?</Muted>
 
-          <Row style={{ marginTop: 16 }}>
-            {[1, 2, 3, 4, 5].map(i => (
-              <TouchableOpacity key={i} onPress={() => setR(i)} style={{ paddingHorizontal: 4 }}>
-                <Text style={{ fontSize: 40, color: i <= r ? colors.warn : '#E2E8F0' }}>★</Text>
-              </TouchableOpacity>
-            ))}
-          </Row>
-          <Badge text={labels[r]} color={r >= 4 ? colors.greenDark : colors.warn} />
-
-          <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 18, marginBottom: 8 }}>What stood out?</Text>
-          <Row style={{ flexWrap: 'wrap', alignSelf: 'stretch' }}>
-            {allTags.map(t => (
-              <View key={t} style={{ marginBottom: 8 }}>
-                <Chip label={t} active={tags.includes(t)} onPress={() => toggleTag(t)} />
+            {errorMsg && (
+              <View style={{ alignSelf: 'stretch', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 10, marginTop: 12 }}>
+                <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 12 }}>
+                  ⚠ {errorMsg}
+                </Text>
               </View>
-            ))}
-          </Row>
+            )}
 
-          <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 10, marginBottom: 6 }}>Written feedback (optional)</Text>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            multiline
-            style={{
-              alignSelf: 'stretch',
-              borderWidth: 1.5,
-              borderColor: colors.border,
-              borderRadius: 14,
-              padding: 12,
-              minHeight: 84,
-              color: colors.navy,
-              marginBottom: 18,
-            }}
-          />
+            <Row style={{ marginTop: 16 }}>
+              {[1, 2, 3, 4, 5].map(i => (
+                <TouchableOpacity key={i} onPress={() => setR(i)} style={{ paddingHorizontal: 4 }}>
+                  <Text style={{ fontSize: 40, color: i <= r ? colors.warn : '#E2E8F0' }}>★</Text>
+                </TouchableOpacity>
+              ))}
+            </Row>
+            <Badge text={labels[r]} color={r >= 4 ? colors.greenDark : colors.warn} />
 
-          <Btn title="Submit verified review" style={{ alignSelf: 'stretch' }} onPress={() => nav.reset('customerTabs')} />
-          <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 11.5 }}>Only customers on completed jobs can leave a review.</Muted>
-        </View>
+            <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 18, marginBottom: 8 }}>
+              What stood out?
+            </Text>
+            <Row style={{ flexWrap: 'wrap', alignSelf: 'stretch' }}>
+              {allTags.map(t => (
+                <View key={t} style={{ marginBottom: 8 }}>
+                  <Chip label={t} active={tags.includes(t)} onPress={() => toggleTag(t)} />
+                </View>
+              ))}
+            </Row>
+
+            <Text style={{ alignSelf: 'flex-start', color: colors.navy, fontWeight: '800', fontSize: 13.5, marginTop: 10, marginBottom: 6 }}>
+              Written feedback (optional)
+            </Text>
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              multiline
+              placeholder="Share details that help other Ibadan homeowners…"
+              placeholderTextColor="#94A3B8"
+              style={{
+                alignSelf: 'stretch',
+                borderWidth: 1.5,
+                borderColor: colors.border,
+                borderRadius: 14,
+                padding: 12,
+                minHeight: 84,
+                color: colors.navy,
+                marginBottom: 18,
+              }}
+            />
+
+            <Btn
+              title={submitting ? 'Publishing review…' : 'Submit verified review'}
+              style={{ alignSelf: 'stretch', opacity: submitting ? 0.65 : 1 }}
+              onPress={handleSubmit}
+            />
+            <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 11.5 }}>
+              Only customers on completed jobs can leave a verified review — once per job.
+            </Muted>
+          </View>
+        )}
       </ScrollView>
     </View>
   );

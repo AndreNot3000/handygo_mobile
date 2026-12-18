@@ -243,6 +243,13 @@ export interface ApiJob {
   };
   events: ApiJobEvent[];
   changeOrders: ApiChangeOrder[];
+  review?: {
+    id: string;
+    rating: number;
+    tags: string[];
+    comment: string | null;
+    createdAt: string;
+  } | null;
 }
 
 export const quotesApi = {

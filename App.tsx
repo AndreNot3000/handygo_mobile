@@ -190,7 +190,7 @@ export default function App() {
       screen = <C.JobDetail nav={nav} params={params} />;
       break;
     case 'review':
-      screen = <C.Review nav={nav} />;
+      screen = <C.Review nav={nav} params={params} />;
       break;
     case 'messages':
       screen = <C.Messages nav={nav} onBack={nav.pop} />;
