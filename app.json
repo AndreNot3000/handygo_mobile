@@ -40,6 +40,9 @@
     "web": {
       "favicon": "./assets/favicon.png",
       "name": "Handygo — Find. Book. Get It Done"
-    }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }
